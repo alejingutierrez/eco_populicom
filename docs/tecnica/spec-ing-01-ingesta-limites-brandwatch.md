@@ -118,6 +118,11 @@ Lo que el criterio quiere proteger es que ninguna agencia se quede sin
 > Siete días seguidos sin que ninguna query activa pase más de 1 hora sin un
 > sondeo completado.
 
+**Enmienda del 30-nov (decisión de Alejandro):** no cuentan los ratos en que
+Brandwatch está caído, es decir, cuando la API responde con error 5xx o no
+responde y no hay ningún aviso 429. El criterio mide lo que depende de ECO;
+las caídas del proveedor se reportan aparte en el informe de frescura.
+
 Se mide con `ingestion_cursors.last_run_at`, que ya sube en cada sondeo, con o
 sin menciones (`touchCursor`, #152).
 
@@ -365,10 +370,14 @@ fue el proveedor.
 
 Consecuencias:
 
-- **Criterio de 7 días:** el 18-nov no cumple. Contado estrictamente, la racha
-  empieza de nuevo el 19-nov y se leería el 26-nov. Decisión pendiente de
-  Alejandro: reiniciar la ventana, o aceptar que una caída del proveedor sin
-  ningún 429 no cuenta contra un criterio que mide el manejo de la cuota.
+- **Criterio de 7 días:** contado estrictamente, el 18-nov no cumple.
+  Decidido el 30-nov: las caídas del proveedor no cuentan (enmienda de la
+  sección 2.1). Con esa regla el criterio se cumple: en el informe del 14 al
+  29-nov (`scripts/ing-01-informe-frescura.py`) el único día por encima de
+  60 min es el 18-nov (108.4 min, esta caída); del 19 al 29-nov van 11 días
+  seguidos por debajo, con 0 avisos 429 en todo el periodo. El 25-nov hubo
+  otro tramo con 54 queries fallidas y un máximo de 39.7 min sin sondeo,
+  dentro del límite.
 - **Para el PR #179 (tope de 7 peticiones por corrida):** cada query que falla
   con 502 gasta 3 peticiones en reintentos, y las que fallan van primero en la
   corrida siguiente. Con el tope de 7, dos o tres queries caídas se comerían la
