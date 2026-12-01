@@ -9,7 +9,7 @@ const row = (over: Partial<SentRow> = {}): SentRow => ({
 
 describe('judgeSent', () => {
   it('un correo limpio pasa', () => {
-    expect(judgeSent(row())).toMatchObject({ ok: true, vetoed: [], contradictions: [], doubleSigns: [], levelWarnings: [], unarchived: [] });
+    expect(judgeSent(row())).toMatchObject({ ok: true, vetoed: [], contradictions: [], doubleSigns: [], levelWarnings: [], unarchived: [], headline: [] });
   });
 
   it('palabra vetada, dirección contra cifra y variación sin nivel rompen el criterio', () => {
@@ -36,5 +36,30 @@ describe('judgeSent', () => {
     expect(judgeSent(row({ safetyNetLog: [{ action: 'nivel_añadido', where: 'párrafo', text: 'antes' }] })).unarchived).toEqual(['nivel_añadido en párrafo sin texto']);
     expect(judgeSent(row({ safetyNetLog: [{ action: 'nivel_añadido', where: 'párrafo', text: 'antes', after: 'después' }, { action: 'frase_removida', where: 'párrafo', text: 'La frase.' }] })).ok).toBe(true);
     expect(judgeSent(row({ final: null })).ok).toBe(false);
+  });
+
+  it('titular sin respaldo: cuenta desde el motor 1.2.0; antes solo se informa', () => {
+    const fact = (id: string, value: number) => ({ id, value, display: String(value), label: id });
+    const facts = Object.fromEntries([
+      fact('day_total', 14), fact('day_neg', 4), fact('week_total', 300), fact('week_neg', 90),
+      fact('series_2026-11-21', 37), fact('series_2026-11-22', 14),
+    ].map((f) => [f.id, f]));
+    const base = {
+      final: { headline: 'El domingo circularon ecos de la pugna González–Rivera Schatz sin noticias nuevas', paragraph: 'El domingo hubo 14 menciones.', highlights: [] },
+      facts, window: { startYmd: '2026-11-16', endYmd: '2026-11-22', dayYmd: '2026-11-22' },
+    };
+    const before = judgeSent(row({ ...base, composerVersion: 'composer-1.1.0' }));
+    expect(before.headline).toEqual(['ausencia_sin_respaldo «sin noticias nuevas»']);
+    expect(before.headlineCounts).toBe(false);
+    expect(before.ok).toBe(true);
+    const after = judgeSent(row({ ...base, composerVersion: 'composer-1.2.0' }));
+    expect(after.headlineCounts).toBe(true);
+    expect(after.ok).toBe(false);
+    // Con el día en cero menciones la ausencia tiene respaldo.
+    const empty = judgeSent(row({ ...base, composerVersion: 'composer-1.2.0', facts: { ...facts, day_total: fact('day_total', 0) } }));
+    expect(empty.headline).toEqual([]);
+    expect(empty.ok).toBe(true);
+    // Sin hechos archivados no se puede juzgar el titular.
+    expect(judgeSent(row({ final: base.final, composerVersion: 'composer-1.2.0' })).headline).toEqual([]);
   });
 });

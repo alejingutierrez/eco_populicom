@@ -22,7 +22,7 @@ export interface SafetyNetLogEntry {
   where: string;
   /** Texto antes del cambio. */
   text: string;
-  /** Texto después del cambio, con marcadores (solo la red de nivel, `enforceLevelRules`). */
+  /** Texto después del cambio: con marcadores en la red de nivel (`enforceLevelRules`); ya rellenado en la del titular (`enforceHeadline`). */
   after?: string;
   reasons: CodeDefect[];
 }

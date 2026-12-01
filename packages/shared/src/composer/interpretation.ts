@@ -150,9 +150,9 @@ const SUBJECT_RE = /(volumen|menciones|negativ|positiv|conversaci[oó]n|cr[ií]t
  * «bajó» y «aumentó» piden la tilde: sin ella son la preposición «bajo» y el
  * sustantivo «aumento» («aumento salarial», DF 23-nov-2026).
  */
-const DIRECTION_RE = /(?<![\p{L}])(sub(?:e|en|i[oó]|ieron)|baj(?:a|an|ó|aron)|aument(?:a|an|ó|aron)|ca(?:e|en|y[oó]|yeron)|creci(?:[oó]|eron)|crece[n]?|disminu(?:ye|yen|y[oó]|yeron)|se redu(?:ce|cen|jo|jeron)|descend(?:i[oó]|ieron)|desciende[n]?|se duplic(?:[oó]|aron)|se triplic(?:[oó]|aron))(?![\p{L}])/iu;
+export const DIRECTION_RE = /(?<![\p{L}])(sub(?:e|en|i[oó]|ieron)|baj(?:a|an|ó|aron)|aument(?:a|an|ó|aron)|ca(?:e|en|y[oó]|yeron)|creci(?:[oó]|eron)|crece[n]?|disminu(?:ye|yen|y[oó]|yeron)|se redu(?:ce|cen|jo|jeron)|descend(?:i[oó]|ieron)|desciende[n]?|se duplic(?:[oó]|aron)|se triplic(?:[oó]|aron))(?![\p{L}])/iu;
 /** Nombres citados entre comillas (un asunto, un tópico): no son prosa del redactor. */
-const QUOTED_NAME_RE = /«[^»]*»/g;
+export const QUOTED_NAME_RE = /«[^»]*»/g;
 
 /**
  * Frases que dicen que la situación mejora o se calma. Con nivel sostenido,

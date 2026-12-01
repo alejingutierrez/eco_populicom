@@ -5,8 +5,10 @@
  * el registro de cada Diario y Semanal programado y cuenta, por día:
  * palabras vetadas, afirmaciones de dirección que contradicen su cifra,
  * variaciones sin nivel, defectos duros que quedaron y correcciones sin el
- * antes y el después archivados. Los cinco deben dar cero. Informa aparte los
- * signos dobles («bajó -18 %»).
+ * antes y el después archivados. Los cinco deben dar cero, y desde el motor
+ * 1.2.0 también los titulares con una ausencia, un superlativo o una dirección
+ * sin respaldo. Informa aparte los signos dobles («bajó -18 %») y los
+ * titulares sin respaldo de correos anteriores a esa versión.
  *
  * Uso:
  *   set -a && source /Users/alegut/MyApps/eco_populicom/.env && set +a
@@ -35,6 +37,9 @@ async function loadDay(client: ReturnType<typeof createEcoMigrationClient>, day:
             l.composition->'safetyNetLog' AS net,
             l.composition->'correctorRan' AS corrector_ran,
             l.composition->'errors' AS errors,
+            l.composition->'facts' AS facts, l.composition->'window' AS win,
+            l.composition->>'composerVersion' AS composer_version,
+            a.name AS agency_name, l.composition->'agency'->>'shortName' AS short_name,
             (jsonb_typeof(l.composition->'draft1Raw') = 'object') AS has_d1,
             (jsonb_typeof(l.composition->'draft2Raw') = 'object') AS has_d2
        FROM report_send_log l JOIN agencies a ON a.id = l.agency_id
@@ -48,6 +53,7 @@ async function loadDay(client: ReturnType<typeof createEcoMigrationClient>, day:
     warnings: x.warnings ?? [], residual: x.residual ?? [], safetyNetLog: x.net ?? [],
     correctorRan: x.corrector_ran === true, hasDraft1: x.has_d1 === true, hasDraft2: x.has_d2 === true,
     errors: Array.isArray(x.errors) ? x.errors : [],
+    facts: x.facts ?? null, window: x.win ?? null, composerVersion: x.composer_version ?? null, agencyNames: [x.agency_name, x.short_name],
   }));
 }
 
@@ -67,10 +73,12 @@ async function main() {
     conDefecto: all.filter((s) => !s.ok).length,
     vetadas: sum('vetoed'), contradicciones: sum('contradictions'), sinNivel: sum('levelWarnings'),
     durosResiduales: sum('residual'), sinArchivo: sum('unarchived'),
+    titularSinRespaldo: all.reduce((n, s) => n + (s.headlineCounts ? s.headline.length : 0), 0),
     signoDoble: sum('doubleSigns'), correosConSignoDoble: all.filter((s) => s.doubleSigns.length).length,
+    titularSinRespaldoAnterior: all.reduce((n, s) => n + (s.headlineCounts ? 0 : s.headline.length), 0),
   };
   if (process.argv.includes('--json')) {
-    console.log(JSON.stringify({ from, to, totals, days: days.map((d) => ({ day: d.day, sends: d.sends.map(({ final, ...rest }) => rest) })) }, null, 2));
+    console.log(JSON.stringify({ from, to, totals, days: days.map((d) => ({ day: d.day, sends: d.sends.map(({ final, facts, window, ...rest }) => rest) })) }, null, 2));
   } else {
     console.log(`INT-02 · correos programados enviados del ${from} al ${to} (días de Puerto Rico)\n`);
     for (const d of days) {
@@ -80,14 +88,17 @@ async function main() {
         const bad = [
           ...s.vetoed.map((x) => `vetada ${x}`), ...s.contradictions.map((x) => `contradice ${x}`),
           ...s.levelWarnings.map((x) => `nivel ${x}`), ...s.residual.map((x) => `residual ${x}`), ...s.unarchived.map((x) => `archivo: ${x}`),
+          ...(s.headlineCounts ? s.headline.map((x) => `titular sin respaldo: ${x}`) : []),
         ];
-        const extra = s.doubleSigns.length ? ` · signo doble: ${s.doubleSigns.join(', ')}` : '';
+        const extra = (s.doubleSigns.length ? ` · signo doble: ${s.doubleSigns.join(', ')}` : '')
+          + (!s.headlineCounts && s.headline.length ? ` · titular sin respaldo (motor anterior): ${s.headline.join(', ')}` : '');
         console.log(`    ${s.ok ? 'OK   ' : 'FALLA'} ${(KIND[s.templateKey] ?? s.templateKey).padEnd(7)} ${s.slug.padEnd(12)} ${bad.join(' | ') || 'sin defectos'}${extra}`);
       }
     }
     console.log(`\nTotales: ${totals.correos} correos · ${totals.conDefecto} con defecto de criterio`);
-    console.log(`  palabras vetadas ${totals.vetadas} · dirección contra cifra ${totals.contradicciones} · variación sin nivel ${totals.sinNivel} · duros residuales ${totals.durosResiduales} · correcciones sin archivo ${totals.sinArchivo}`);
+    console.log(`  palabras vetadas ${totals.vetadas} · dirección contra cifra ${totals.contradicciones} · variación sin nivel ${totals.sinNivel} · duros residuales ${totals.durosResiduales} · correcciones sin archivo ${totals.sinArchivo} · titular sin respaldo ${totals.titularSinRespaldo}`);
     console.log(`  signo doble (informativo): ${totals.signoDoble} en ${totals.correosConSignoDoble} correos`);
+    console.log(`  titular sin respaldo en correos anteriores al motor 1.2.0 (informativo): ${totals.titularSinRespaldoAnterior}`);
   }
   process.exit(totals.conDefecto ? 1 : 0);
 }

@@ -16,6 +16,7 @@ import {
   buildSustainedLevel,
   commentShare,
   compose,
+  enforceHeadline,
   enforceLevelRules,
   fillDraft,
   loadChannels,
@@ -308,7 +309,10 @@ export function evaluateStoredComposition(
   const lintCtx = buildLintContext(pkg, samples, names);
   const filled = fillDraft(chosen, pkg.facts, { keepInvalid: true }).filled;
   const net = safetyNet(filled, pkg, lintCtx, scope);
-  return { state: 'refreshable', final: net.draft, changed, reason: 'cifras citadas re-rellenadas' };
+  // La misma red del titular que aplicó `compose` (INT-02): un titular que el
+  // código reemplazó al componer no puede volver con el re-relleno.
+  const hl = enforceHeadline(net.draft, { pkg, scope, agencyNames: [fresh.agency?.name, fresh.agency?.shortName] });
+  return { state: 'refreshable', final: hl.draft, changed, reason: 'cifras citadas re-rellenadas' };
 }
 
 /** Texto del motor en la forma del render del diario. El titular va en texto plano (el render lo escapa). */
