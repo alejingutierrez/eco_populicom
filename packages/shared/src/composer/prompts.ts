@@ -22,9 +22,9 @@ import { LITERAL_VERBS, VETOED_PHRASES } from './vetoed';
  *   v1.4  INT-02 (cierre): ayuda del corrector para los defectos del titular
  *         (ausencia, superlativo y dirección sin respaldo).
  */
-export const COMPOSER_PROMPT_VERSION = 'composer-prompts-v1.4';
+export const COMPOSER_PROMPT_VERSION = 'composer-prompts-v1.5';
 /** Versión del motor (columna `composer_version`, varchar(24)). */
-export const COMPOSER_VERSION = 'composer-1.2.0';
+export const COMPOSER_VERSION = 'composer-1.3.0';
 
 export function buildTeamRules(): string {
   return `REGLAS DE ESTILO Y VERDAD DEL EQUIPO (aplican a todos los roles):

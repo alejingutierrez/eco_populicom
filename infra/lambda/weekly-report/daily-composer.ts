@@ -16,6 +16,7 @@ import {
   buildSustainedLevel,
   commentShare,
   compose,
+  enforceBodyClaims,
   enforceHeadline,
   enforceLevelRules,
   fillDraft,
@@ -300,7 +301,8 @@ export function evaluateStoredComposition(
   const picked: Draft = reverted && c.draft1Raw ? { ...base, headline: c.draft1Raw.headline } : base;
   // La misma red de nivel que aplicó `compose` (determinista): sin ella el
   // re-relleno perdería el nivel que el código añadió.
-  const chosen = enforceLevelRules(picked, { facts: pkg.facts, sustained: fresh.sustainedLevel?.sustained }).draft;
+  // …y la del cuerpo (asunto sin nombrar, dominio sin respaldo, conteo como monto).
+  const chosen = enforceLevelRules(enforceBodyClaims(picked, { facts: pkg.facts, scope }).draft, { facts: pkg.facts, sustained: fresh.sustainedLevel?.sustained }).draft;
   const samples = (c.samples ?? fresh.samples) as AnnotatedSampleSet;
   const names = Array.from(new Set([
     ...(fresh.nameWhitelist ?? []),

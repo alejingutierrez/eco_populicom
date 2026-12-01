@@ -8,6 +8,7 @@
  */
 import { composeSubject, toSendLogArchive, type ComposerArchiveSink, type Composition } from './archive';
 import { buildPromptContext } from './context';
+import { bodyClaimDefects, enforceBodyClaims } from './body-check';
 import { buildFactPackage, type FactPackage } from './facts';
 import { enforceHeadline, hardHeadlineDefects, headlineDefects } from './headline-check';
 import { directionLevelDefects, enforceLevelRules } from './interpretation';
@@ -133,6 +134,7 @@ export async function compose(
     const lintCtx: LintContext = buildLintContext(pkg, input.samples, input.nameWhitelist ?? []);
     const ctx = buildPromptContext(profile, input, pkg, input.samples);
     const levelCtx = { facts: pkg.facts, sustained: input.sustainedLevel?.sustained };
+    const bodyCtx = { facts: pkg.facts, scope: profile.scope };
     const headlineCtx = { pkg, scope: profile.scope, agencyNames: [input.agency?.name, input.agency?.shortName] };
     stageSeconds.facts = secs(t);
 
@@ -180,7 +182,7 @@ export async function compose(
         // INT-02 (cierre): titular sin respaldo. Solo los duros van al corrector; los
         // avisos (dominio, ancla) se anotan sobre el titular enviado y no lo hacen correr.
         const h1Probs = hardHeadlineDefects(headlineDefects(draft1.headline, headlineCtx));
-        codeProbs = [...f1.problems, ...lintDraft(draft1, lintCtx), ...directionLevelDefects(draft1Raw, levelCtx), ...h1Probs];
+        codeProbs = [...f1.problems, ...lintDraft(draft1, lintCtx), ...directionLevelDefects(draft1Raw, levelCtx), ...h1Probs, ...bodyClaimDefects(draft1Raw, bodyCtx)];
         stageSeconds.qa_code = secs(t);
 
         // 3b. QA agente.
@@ -220,7 +222,9 @@ export async function compose(
           }
         }
         // Nivel: lo que el corrector no resolvió (o introdujo) lo resuelve el código.
-        const lvl = enforceLevelRules(chosenRaw, levelCtx);
+        // Cuerpo: asunto sin nombrar, dominio sin respaldo, conteo usado como monto.
+        const body = enforceBodyClaims(chosenRaw, bodyCtx);
+        const lvl = enforceLevelRules(body.draft, levelCtx);
         sentRaw = lvl.draft;
         const f2 = fillDraft(sentRaw, pkg.facts, { keepInvalid: true });
         const net = safetyNet(f2.filled, pkg, lintCtx, profile.scope);
@@ -233,7 +237,7 @@ export async function compose(
         final = hl.draft;
         headlineWarnings = hl.warnings;
         netLog = [
-          ...reverted, ...lvl.log, ...net.log, ...hl.log,
+          ...reverted, ...body.log, ...lvl.log, ...net.log, ...hl.log,
           ...(hl.warnings.length ? [{ action: 'aviso' as const, where: 'titular', text: final.headline, reasons: hl.warnings }] : []),
         ];
         stageSeconds.safety_net = secs(t);
@@ -242,7 +246,7 @@ export async function compose(
 
     const lintFinal = lintDraft(final, lintCtx);
     // Tras `enforceHeadline` tampoco debe quedar un titular con defecto duro.
-    residual = [...hardDefects(lintFinal), ...hardHeadlineDefects(headlineDefects(final.headline, headlineCtx))];
+    residual = [...hardDefects(lintFinal), ...hardHeadlineDefects(headlineDefects(final.headline, headlineCtx)), ...(sentRaw ? bodyClaimDefects(sentRaw, bodyCtx) : [])];
     // Tras `enforceLevelRules` no debe quedar ninguno; si quedara, va al archivo
     // y la comprobación diaria lo marca. Se leen del borrador con marcadores.
     const levelLeft = sentRaw ? directionLevelDefects(sentRaw, levelCtx) : [];

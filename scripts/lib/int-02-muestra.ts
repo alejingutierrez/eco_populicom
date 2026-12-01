@@ -207,8 +207,9 @@ export function judgeDefectBlocks(v: JudgeVerdict, blocks: Array<{ code: string 
   const known = new Set(blocks.map((b) => b.code));
   const codes = new Set<string>();
   let unmapped = 0;
-  for (const c of v.claims ?? []) {
-    if (c.verdict === 'verdadera') continue;
+  // El juez a veces devuelve `claims` como texto (JSON cortado): no se itera letra a letra.
+  for (const c of Array.isArray(v.claims) ? v.claims : []) {
+    if (!c || typeof c !== 'object' || c.verdict === 'verdadera') continue;
     const code = (c.section ?? '').toUpperCase().match(/B\d+/)?.[0];
     if (code && known.has(code)) codes.add(code);
     else unmapped += 1;

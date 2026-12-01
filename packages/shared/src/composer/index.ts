@@ -19,6 +19,7 @@ export * from './samples';
 export * from './lint';
 export * from './safety-net';
 export * from './headline-check';
+export * from './body-check';
 export * from './schemas';
 export * from './prompts';
 export * from './profiles';

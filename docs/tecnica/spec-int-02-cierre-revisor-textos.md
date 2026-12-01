@@ -227,3 +227,36 @@ Pruebas: 50 del motor, 640 de la web y 327 de infra en verde. Siguen fallando la
 | Revisión humana | D1 |
 | 7 días de comprobación diaria en cero, informe de cierre, hoja y Asana | Lo anterior |
 
+
+## 9. Segunda vuelta: muestra revisada y reglas del cuerpo (1-dic)
+
+**Despliegue.** PR #195. `eco-weekly-report` corre el motor 1.2.0 desde el 1-dic 00:10Z; el bundle anterior era idéntico a 22a310d. Seis `dryRun` en el lambda, sin degradados ni residuales.
+
+**D1 resuelta: la muestra la revisan agentes.** No es una revisión humana: los revisores son modelos y pueden compartir puntos ciegos con el redactor.
+
+**Primera medición (motor 1.1.0).** 24 correos (21 Diarios del 24 al 30-nov y 3 Semanales del 27-nov), 276 bloques. Dos pasadas independientes a ciegas y cotejo de los 48 bloques marcados.
+
+| Medida | Bloques | Tasa |
+|---|---|---|
+| Coinciden las dos pasadas | 24 | 8,7 % |
+| Confirmados tras el cotejo | 34 | 12,3 % |
+| Confirmados más dudosos | 42 | 15,2 % |
+
+El criterio (menos de 10 %) no se cumple. Titulares con defecto: 0 de 24. Acuerdo entre pasadas: 91,3 %. El juez automático vio 11 de los 34 confirmados.
+
+**Reglas nuevas del cuerpo (motor 1.3.0, prompts v1.5), `body-check.ts`.** Trabajan sobre el borrador con marcadores; las tres son duras: van al corrector y, si sobreviven, el código quita la oración.
+
+| Regla | Qué marca | Casos en 89 correos |
+|---|---|---|
+| `asunto_sin_nombre` | Un bloque cita `{{issue_N_*}}` y no comparte ninguna palabra con el nombre del asunto | 5 |
+| `dominio_sin_respaldo` | «La mayor parte / la mayoría / el mayor volumen» de la negatividad o de las positivas sin una cifra del bloque que pase de la mitad | 5 |
+| `marcador_como_monto` | Un conteo usado como dinero («{{issue_3_week}} mil dólares») | 1 |
+
+Prueba retroactiva: `scripts/int-02-cuerpo-backtest.ts`. Los 11 casos son defectos reales; la primera versión de `asunto_sin_nombre` pedía dos palabras del nombre y marcaba 12 paráfrasis legítimas («el anuncio de AbbVie»), por eso quedó en una.
+
+**Lo que estas reglas no arreglan.**
+
+- El nombre del asunto puede estar viejo. «Demanda gobierno a NFE gas natural» traía las menciones del fallo sobre LUMA y «Confianza gobernadora en Suzanne Roig», las de la pugna con Rivera Schatz. La regla evita que el correo pegue esas cifras a otro hecho, pero el nombre se corrige en las narrativas, no aquí.
+- Citas y fechas atribuidas al medio equivocado (14 de los 34 defectos). Necesitan cotejar el texto con las muestras, no con los hechos.
+
+**Falta.** Desplegar 1.3.0, medir los Diarios del 1 y 2-dic y repetir la muestra sobre correos del motor nuevo.

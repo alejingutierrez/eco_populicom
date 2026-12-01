@@ -223,7 +223,13 @@ export type CodeDefectType =
   /** INT-02 (cierre): «concentra», «domina» (aviso). */
   | 'titular_dominio_sin_respaldo'
   /** INT-02 (cierre): un nombre propio del titular que el cuerpo no menciona (aviso). */
-  | 'titular_sin_ancla';
+  | 'titular_sin_ancla'
+  /** INT-02 (cierre): un bloque cita las cifras de un asunto abierto sin nombrarlo. */
+  | 'asunto_sin_nombre'
+  /** INT-02 (cierre): «la mayor parte de la negatividad» sin una cifra del bloque que pase de la mitad. */
+  | 'dominio_sin_respaldo'
+  /** INT-02 (cierre): un conteo usado como dinero («{{issue_3_week}} mil dólares»). */
+  | 'marcador_como_monto';
 
 /**
  * Defecto detectado por código. `hard`: la red de seguridad actúa (quita la
