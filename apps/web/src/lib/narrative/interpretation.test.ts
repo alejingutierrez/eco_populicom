@@ -161,8 +161,8 @@ describe('contexto y reglas para los roles', () => {
   });
 
   test('las versiones del motor y de los prompts subieron', () => {
-    expect(COMPOSER_VERSION).toBe('composer-1.1.0');
-    expect(COMPOSER_PROMPT_VERSION).toBe('composer-prompts-v1.3');
+    expect(COMPOSER_VERSION).toBe('composer-1.3.0');
+    expect(COMPOSER_PROMPT_VERSION).toBe('composer-prompts-v1.5');
   });
 });
 
@@ -244,7 +244,7 @@ describe('compose con nivel y asuntos', () => {
   };
   const GOOD: Draft = {
     ...BAD,
-    paragraph: 'El volumen del día bajó {{day_delta_pct}} respecto al jueves; a 14 días el {{level_14_neg_pct}} de las menciones es negativo y a 28 días el {{level_28_neg_pct}}. El asunto lleva {{issue_1_days_open}} días abierto.',
+    paragraph: 'El volumen del día bajó {{day_delta_pct}} respecto al jueves; a 14 días el {{level_14_neg_pct}} de las menciones es negativo y a 28 días el {{level_28_neg_pct}}. El asunto de los contratos de ADSEF lleva {{issue_1_days_open}} días abierto.',
   };
   function mock(handlers: Partial<Record<ComposerLlmRequest['role'], () => unknown>>) {
     const calls: ComposerLlmRequest[] = [];
@@ -260,10 +260,10 @@ describe('compose con nivel y asuntos', () => {
     expect(calls.map((c) => c.role)).toEqual(['analyst', 'writer', 'qa', 'corrector']);
     expect(r.composition.qa.code).toEqual([{ where: 'párrafo', type: 'direccion_sin_nivel', quote: '{{day_delta_pct}}', severity: 'soft' }]);
     expect(calls[3].user).toMatch(/direccion_sin_nivel/);
-    expect(r.final.paragraph).toBe('El volumen del día bajó 47 % respecto al jueves; a 14 días el 65 % de las menciones es negativo y a 28 días el 65 %. El asunto lleva 26 días abierto.');
+    expect(r.final.paragraph).toBe('El volumen del día bajó 47 % respecto al jueves; a 14 días el 65 % de las menciones es negativo y a 28 días el 65 %. El asunto de los contratos de ADSEF lleva 26 días abierto.');
     expect(r.composition.warnings).toEqual([]);
     expect(r.composition.residualCodeProblems).toEqual([]);
-    expect(r.composition.composerVersion).toBe('composer-1.1.0');
+    expect(r.composition.composerVersion).toBe('composer-1.3.0');
   });
 
   test('si el corrector no lo arregla, el código añade el nivel y lo deja archivado', async () => {

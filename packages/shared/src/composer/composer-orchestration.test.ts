@@ -109,7 +109,8 @@ test('si el corrector alarga un titular limpio que nadie señaló, se conserva e
   const r = await compose('daily', fixtureInput(), { llm, ...fast });
   assert.equal(r.final.headline, CLEAN_DRAFT.headline);
   assert.ok(r.composition.safetyNetLog.some((l) => l.action === 'titular_revertido' && l.text === long));
-  assert.deepEqual(r.composition.warnings, []);
+  // «dominaron» en el titular queda como aviso (INT-02, cierre); no es un defecto duro.
+  assert.deepEqual(r.composition.warnings.map((w) => w.type), ['titular_dominio_sin_respaldo']);
 });
 
 test('reintentos: el rol se reintenta y un truncamiento sube max_tokens', async () => {

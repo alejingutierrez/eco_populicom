@@ -7,6 +7,8 @@
  */
 import { COMPOSER_EMAIL_SYSTEM_BASE, COMPOSER_WEB_SYSTEM_BASE, COMPOSER_WEEKLY_EMAIL_SYSTEM_BASE } from './prompts';
 import type { DraftShape } from './schemas';
+import { BODY_DEFECT_HELP } from './body-check';
+import { HEADLINE_DEFECT_HELP } from './headline-check';
 import { LEVEL_DEFECT_HELP } from './interpretation';
 import type { ComposerRole } from './types';
 
@@ -38,7 +40,7 @@ const QA_TASK = `
 
 TAREA (rol QA): revisa cada oración contra las muestras, sus fechas y la lista de hechos. Busca: cifras que no coinciden; cuantificadores que las muestras no respaldan (muchos, la mayoría, casi todos, al menos N; «varios» pide 3 o más muestras, «muchos» 8 o más); atribuciones a quien no lo dijo; días o fechas mal puestos, sobre todo una reacción a una publicación vieja contada como noticia del día; novedades que no se demuestran; afirmaciones de AUSENCIA («no hubo», «sin críticas», «ningún medio») o de EXCLUSIVIDAD («la única», «solo», «casi por completo», «la mayoría») que ningún hecho respalda; verbos dramáticos, figuras, intención atribuida o un titular que añade matices de juicio que la fuente no dijo; contradicciones entre titular, párrafo, viñetas e insights; y, si los hechos traen level_*, una variación («sube», «baja») sin el nivel a 14 y 28 días en su mismo bloque, o una afirmación de que la situación mejora, se calma o va bajando cuando el contexto dice «¿Nivel sostenido? SÍ» (tipo 'contradiccion'). Si no hay defectos, devuelve lista vacía.`;
 
-const CORRECTOR_TASK = '\n\nTAREA (rol CORRECTOR): devuelve el borrador completo con esos defectos corregidos (mismos campos, cifras solo con marcadores {{id}}). Si una frase no se puede respaldar, elimínala en lugar de suavizarla. El titular sigue en 16 palabras y 100 caracteres como máximo. No cambies fechas, autores ni cifras que no te señalaron; si al corregir mueves una afirmación, verifica su fecha contra el «escrito el» de las muestras.' + LEVEL_DEFECT_HELP;
+const CORRECTOR_TASK = '\n\nTAREA (rol CORRECTOR): devuelve el borrador completo con esos defectos corregidos (mismos campos, cifras solo con marcadores {{id}}). Si una frase no se puede respaldar, elimínala en lugar de suavizarla. El titular sigue en 16 palabras y 100 caracteres como máximo. No cambies fechas, autores ni cifras que no te señalaron; si al corregir mueves una afirmación, verifica su fecha contra el «escrito el» de las muestras.' + LEVEL_DEFECT_HELP + HEADLINE_DEFECT_HELP + BODY_DEFECT_HELP;
 
 const ANALYST_DAY = `
 

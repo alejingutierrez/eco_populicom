@@ -213,7 +213,23 @@ export type CodeDefectType =
   /** INT-02: el texto dice «sube» y la cifra es negativa, o «baja» y es positiva. */
   | 'direccion_contradice_cifra'
   /** INT-01: dice que la situación mejora o se calma con el nivel sostenido (aviso). */
-  | 'mejora_con_nivel_sostenido';
+  | 'mejora_con_nivel_sostenido'
+  /** INT-02 (cierre): el titular afirma que algo no pasó y ningún hecho lo respalda. */
+  | 'titular_ausencia_sin_respaldo'
+  /** INT-02 (cierre): «lo único», «lo más… del mes», «récord», o una posición del día que la serie no confirma. */
+  | 'titular_superlativo_sin_respaldo'
+  /** INT-02 (cierre): el titular dice que algo sube o baja contra la variación del periodo. */
+  | 'titular_direccion_contra_cifra'
+  /** INT-02 (cierre): «concentra», «domina» (aviso). */
+  | 'titular_dominio_sin_respaldo'
+  /** INT-02 (cierre): un nombre propio del titular que el cuerpo no menciona (aviso). */
+  | 'titular_sin_ancla'
+  /** INT-02 (cierre): un bloque cita las cifras de un asunto abierto sin nombrarlo. */
+  | 'asunto_sin_nombre'
+  /** INT-02 (cierre): «la mayor parte de la negatividad» sin una cifra del bloque que pase de la mitad. */
+  | 'dominio_sin_respaldo'
+  /** INT-02 (cierre): un conteo usado como dinero («{{issue_3_week}} mil dólares»). */
+  | 'marcador_como_monto';
 
 /**
  * Defecto detectado por código. `hard`: la red de seguridad actúa (quita la

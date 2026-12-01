@@ -8,7 +8,9 @@
  */
 import { composeSubject, toSendLogArchive, type ComposerArchiveSink, type Composition } from './archive';
 import { buildPromptContext } from './context';
+import { bodyClaimDefects, enforceBodyClaims } from './body-check';
 import { buildFactPackage, type FactPackage } from './facts';
+import { enforceHeadline, hardHeadlineDefects, headlineDefects } from './headline-check';
 import { directionLevelDefects, enforceLevelRules } from './interpretation';
 import { buildLintContext, codeLint, fillDraft, hardDefects, headlineLengthDefects, lintDraft, type LintContext } from './lint';
 import { COMPOSER_PROFILES, getProfile, type ComposerProfile, type ComposerProfileId } from './profiles';
@@ -121,6 +123,8 @@ export async function compose(
   let warnings: CodeDefect[] = [];
   /** Borrador con marcadores que se envió (redactor o corrector), para los avisos de nivel. */
   let sentRaw: Draft | null = null;
+  /** Avisos del titular enviado (dominio, ancla). */
+  let headlineWarnings: CodeDefect[] = [];
   let degraded = errors.length > 0;
 
   try {
@@ -130,6 +134,8 @@ export async function compose(
     const lintCtx: LintContext = buildLintContext(pkg, input.samples, input.nameWhitelist ?? []);
     const ctx = buildPromptContext(profile, input, pkg, input.samples);
     const levelCtx = { facts: pkg.facts, sustained: input.sustainedLevel?.sustained };
+    const bodyCtx = { facts: pkg.facts, scope: profile.scope };
+    const headlineCtx = { pkg, scope: profile.scope, agencyNames: [input.agency?.name, input.agency?.shortName] };
     stageSeconds.facts = secs(t);
 
     const fallback = () => emptyDraft(profile, deterministicHeadline(pkg!, profile.scope), deterministicParagraph(pkg!, profile.scope));
@@ -173,7 +179,10 @@ export async function compose(
         const f1 = fillDraft(draft1Raw, pkg.facts);
         draft1 = f1.filled;
         // INT-01: variación sin nivel / mejora con nivel sostenido (avisos, sobre los marcadores).
-        codeProbs = [...f1.problems, ...lintDraft(draft1, lintCtx), ...directionLevelDefects(draft1Raw, levelCtx)];
+        // INT-02 (cierre): titular sin respaldo. Solo los duros van al corrector; los
+        // avisos (dominio, ancla) se anotan sobre el titular enviado y no lo hacen correr.
+        const h1Probs = hardHeadlineDefects(headlineDefects(draft1.headline, headlineCtx));
+        codeProbs = [...f1.problems, ...lintDraft(draft1, lintCtx), ...directionLevelDefects(draft1Raw, levelCtx), ...h1Probs, ...bodyClaimDefects(draft1Raw, bodyCtx)];
         stageSeconds.qa_code = secs(t);
 
         // 3b. QA agente.
@@ -213,22 +222,35 @@ export async function compose(
           }
         }
         // Nivel: lo que el corrector no resolvió (o introdujo) lo resuelve el código.
-        const lvl = enforceLevelRules(chosenRaw, levelCtx);
+        // Cuerpo: asunto sin nombrar, dominio sin respaldo, conteo usado como monto.
+        const body = enforceBodyClaims(chosenRaw, bodyCtx);
+        const lvl = enforceLevelRules(body.draft, levelCtx);
         sentRaw = lvl.draft;
         const f2 = fillDraft(sentRaw, pkg.facts, { keepInvalid: true });
         const net = safetyNet(f2.filled, pkg, lintCtx, profile.scope);
-        final = net.draft;
-        netLog = [...reverted, ...lvl.log, ...net.log];
+        // Titular: última palabra por código, lo haya escrito el redactor o el corrector.
+        // El del redactor solo sirve de reemplazo si nadie le marcó nada.
+        const writerUsable = !!draft2Raw
+          && !codeProbs.some((d) => d.where === 'titular')
+          && !qaAgent.some((d) => /titular/i.test(d.where));
+        const hl = enforceHeadline(net.draft, { ...headlineCtx, writerHeadline: writerUsable ? draft1.headline : null });
+        final = hl.draft;
+        headlineWarnings = hl.warnings;
+        netLog = [
+          ...reverted, ...body.log, ...lvl.log, ...net.log, ...hl.log,
+          ...(hl.warnings.length ? [{ action: 'aviso' as const, where: 'titular', text: final.headline, reasons: hl.warnings }] : []),
+        ];
         stageSeconds.safety_net = secs(t);
       }
     }
 
     const lintFinal = lintDraft(final, lintCtx);
-    residual = hardDefects(lintFinal);
+    // Tras `enforceHeadline` tampoco debe quedar un titular con defecto duro.
+    residual = [...hardDefects(lintFinal), ...hardHeadlineDefects(headlineDefects(final.headline, headlineCtx)), ...(sentRaw ? bodyClaimDefects(sentRaw, bodyCtx) : [])];
     // Tras `enforceLevelRules` no debe quedar ninguno; si quedara, va al archivo
     // y la comprobación diaria lo marca. Se leen del borrador con marcadores.
     const levelLeft = sentRaw ? directionLevelDefects(sentRaw, levelCtx) : [];
-    warnings = [...lintFinal.filter((d) => d.severity === 'soft'), ...levelLeft];
+    warnings = [...lintFinal.filter((d) => d.severity === 'soft'), ...levelLeft, ...headlineWarnings];
   } catch (err) {
     // Último recurso: algo inesperado (datos malformados). Texto determinista mínimo.
     degraded = true;

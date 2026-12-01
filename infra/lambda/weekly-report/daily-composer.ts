@@ -16,6 +16,8 @@ import {
   buildSustainedLevel,
   commentShare,
   compose,
+  enforceBodyClaims,
+  enforceHeadline,
   enforceLevelRules,
   fillDraft,
   loadChannels,
@@ -299,7 +301,8 @@ export function evaluateStoredComposition(
   const picked: Draft = reverted && c.draft1Raw ? { ...base, headline: c.draft1Raw.headline } : base;
   // La misma red de nivel que aplicó `compose` (determinista): sin ella el
   // re-relleno perdería el nivel que el código añadió.
-  const chosen = enforceLevelRules(picked, { facts: pkg.facts, sustained: fresh.sustainedLevel?.sustained }).draft;
+  // …y la del cuerpo (asunto sin nombrar, dominio sin respaldo, conteo como monto).
+  const chosen = enforceLevelRules(enforceBodyClaims(picked, { facts: pkg.facts, scope }).draft, { facts: pkg.facts, sustained: fresh.sustainedLevel?.sustained }).draft;
   const samples = (c.samples ?? fresh.samples) as AnnotatedSampleSet;
   const names = Array.from(new Set([
     ...(fresh.nameWhitelist ?? []),
@@ -308,7 +311,10 @@ export function evaluateStoredComposition(
   const lintCtx = buildLintContext(pkg, samples, names);
   const filled = fillDraft(chosen, pkg.facts, { keepInvalid: true }).filled;
   const net = safetyNet(filled, pkg, lintCtx, scope);
-  return { state: 'refreshable', final: net.draft, changed, reason: 'cifras citadas re-rellenadas' };
+  // La misma red del titular que aplicó `compose` (INT-02): un titular que el
+  // código reemplazó al componer no puede volver con el re-relleno.
+  const hl = enforceHeadline(net.draft, { pkg, scope, agencyNames: [fresh.agency?.name, fresh.agency?.shortName] });
+  return { state: 'refreshable', final: hl.draft, changed, reason: 'cifras citadas re-rellenadas' };
 }
 
 /** Texto del motor en la forma del render del diario. El titular va en texto plano (el render lo escapa). */
