@@ -201,7 +201,7 @@ export function buildBody(req: LlmRequest, model: string = req.model): Record<st
 
 // ---- Lectura de respuestas -------------------------------------------------------
 
-const decoder = new TextDecoder();
+const decoder = /* @__PURE__ */ new TextDecoder();
 
 function decodeJson(bytes: Uint8Array | string): Record<string, unknown> {
   return JSON.parse(typeof bytes === 'string' ? bytes : decoder.decode(bytes));
@@ -339,6 +339,7 @@ export function createLlm(client: BedrockClientLike, opts: LlmOptions = {}): Llm
     let rawUsage: RawUsage = {};
     let stopReason = 'end_turn';
 
+    try {
     for await (const chunk of out.body ?? []) {
       const bytes: Uint8Array | undefined = chunk?.chunk?.bytes;
       if (!bytes) continue;
@@ -376,6 +377,11 @@ export function createLlm(client: BedrockClientLike, opts: LlmOptions = {}): Llm
           break;
       }
     }
+    } catch (err) {
+      // Corte a mitad del stream: el error lleva los tokens ya contados.
+      if (err && typeof err === 'object') Object.assign(err, { usage: toUsage(rawUsage) });
+      throw err;
+    }
 
     const content: LlmContentBlock[] = blocks.filter(Boolean).map((b): LlmContentBlock => {
       if (b.type === 'tool_use') return { type: 'tool_use', id: b.id ?? '', name: b.name ?? '', input: b.json ? JSON.parse(b.json) : {} };
@@ -409,7 +415,8 @@ export function createLlm(client: BedrockClientLike, opts: LlmOptions = {}): Llm
       } catch (err) {
         if ((err as Error)?.name === 'LlmBudgetError' || err instanceof LlmCapabilityError) throw err;
         const message = (err as Error)?.message ?? String(err);
-        record({ task: req.task, model, stopReason: 'error', usage: { ...ZERO_USAGE }, costUsd: null, ms: Date.now() - t0, ok: false, error: message.slice(0, 300), ...fallbackFrom });
+        const partial = (err as { usage?: LlmUsage })?.usage;
+        record({ task: req.task, model, stopReason: 'error', usage: partial ?? { ...ZERO_USAGE }, costUsd: partial ? costOf(model, partial) : null, ms: Date.now() - t0, ok: false, error: message.slice(0, 300), ...fallbackFrom });
         if (emitted) throw err;
         lastErr = err;
         warn(`[llm] ${req.task}: el stream de ${model} no arrancó: ${message}`);

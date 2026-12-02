@@ -1,4 +1,6 @@
-import { invokeClaudeWithTool } from '@eco/shared/src/bedrock';
+import { invokeClaude, invokeClaudeStream, invokeClaudeWithTool, rejectsForcedToolChoice } from '@eco/shared/src/bedrock';
+import { RuntimeLLM } from '@eco/shared/src/advisor/llm';
+import { createBedrockComposerLlm } from '@eco/shared/src/composer/bedrock-llm';
 import { buildRuntimeBody, type AdvisorRequest } from '@eco/shared/src/advisor/llm';
 import {
   buildBody,
@@ -117,13 +119,38 @@ describe('modelos', () => {
 });
 
 describe('cuerpo del request: igual que las conexiones que reemplaza', () => {
-  // La conexión antigua, con un cliente falso, para capturar el cuerpo que envía hoy.
-  async function legacyBody(model: string, tool: typeof TOOL | Omit<typeof TOOL, 'description'>) {
+  // Cuerpos que enviaba `invokeClaudeWithTool` antes de AI-01 (main en d49eaae),
+  // escritos a mano: son la referencia fija. El motor de correos depende de que no cambien.
+  const legacy46 = (tool: Record<string, unknown>) => ({
+    anthropic_version: 'bedrock-2023-05-31',
+    max_tokens: 900,
+    system: 'Sistema.',
+    messages: [{ role: 'user', content: 'Mensaje.' }],
+    temperature: 0,
+    tools: [tool],
+    tool_choice: { type: 'tool', name: 'emit' },
+  });
+  const legacy55 = {
+    anthropic_version: 'bedrock-2023-05-31',
+    max_tokens: 900,
+    system: 'Sistema.',
+    messages: [{ role: 'user', content: 'Mensaje.\n\nEntrega tu respuesta ÚNICAMENTE llamando a la herramienta `emit`. No escribas texto fuera de esa llamada.' }],
+    tools: [TOOL],
+    tool_choice: { type: 'auto' },
+  };
+
+  /** Lo que hoy envía la envoltura de legado, capturado con un cliente falso. */
+  async function wrapperBody(model: string, tool: typeof TOOL | Omit<typeof TOOL, 'description'>) {
     const fake = fakeClient(() => toolReply({ ok: true }));
-    await invokeClaudeWithTool({
-      client: fake.client, systemPrompt: 'Sistema.', userPrompt: 'Mensaje.', maxTokens: 900,
-      primaryModel: model, fallbackModel: null, temperature: 0, tool,
-    });
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await invokeClaudeWithTool({
+        client: fake.client, systemPrompt: 'Sistema.', userPrompt: 'Mensaje.', maxTokens: 900,
+        primaryModel: model, fallbackModel: null, temperature: 0, tool,
+      });
+    } finally {
+      log.mockRestore();
+    }
     return fake.sent[0].body;
   }
 
@@ -132,20 +159,19 @@ describe('cuerpo del request: igual que las conexiones que reemplaza', () => {
     tools: tool, forceTool: 'emit', temperature: 0,
   });
 
-  test.each([OPUS46, SONNET46, HAIKU45])('%s: mismo cuerpo que invokeClaudeWithTool', async (model) => {
-    expect(buildBody(req(model, [TOOL]))).toEqual(await legacyBody(model, TOOL));
+  test.each([OPUS46, SONNET46, HAIKU45])('%s: mismo cuerpo que antes de AI-01', async (model) => {
+    expect(buildBody(req(model, [TOOL]))).toEqual(legacy46(TOOL));
+    expect(await wrapperBody(model, TOOL)).toEqual(legacy46(TOOL));
   });
 
-  test.each([OPUS55, SONNET55])('%s: mismo cuerpo que invokeClaudeWithTool (auto + instrucción, sin temperature)', async (model) => {
-    const body = buildBody(req(model, [TOOL]));
-    expect(body).toEqual(await legacyBody(model, TOOL));
-    expect(body.tool_choice).toEqual({ type: 'auto' });
-    expect(body).not.toHaveProperty('temperature');
+  test.each([OPUS55, SONNET55])('%s: mismo cuerpo que antes de AI-01 (auto + instrucción, sin temperature)', async (model) => {
+    expect(buildBody(req(model, [TOOL]))).toEqual(legacy55);
+    expect(await wrapperBody(model, TOOL)).toEqual(legacy55);
   });
 
-  test('herramienta sin descripción: va cadena vacía, como en la conexión antigua', async () => {
+  test('herramienta sin descripción: va cadena vacía, como antes', async () => {
     const { description: _d, ...bare } = TOOL;
-    expect(buildBody(req(OPUS46, [bare]))).toEqual(await legacyBody(OPUS46, bare));
+    expect(await wrapperBody(OPUS46, bare)).toEqual(legacy46({ ...bare, description: '' }));
   });
 
   test('mismo cuerpo que la conexión del asesor (esfuerzo, razonamiento resumido, caché, estricta)', () => {
@@ -417,5 +443,99 @@ describe('caché', () => {
     const prefix = 'regla de clasificación '.repeat(280); // ~6,400 caracteres
     expect(prefixIsCacheable(OPUS55, prefix)).toBe(true);
     expect(prefixIsCacheable(OPUS46, prefix)).toBe(false);
+  });
+});
+
+describe('envolturas de legado sobre la pieza', () => {
+  let logged: Array<{ llm_usage: LlmUsageRecord }>;
+  let log: jest.SpyInstance;
+  let warn: jest.SpyInstance;
+  beforeEach(() => {
+    logged = [];
+    log = jest.spyOn(console, 'log').mockImplementation((line: string) => { logged.push(JSON.parse(line)); });
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => { log.mockRestore(); warn.mockRestore(); });
+
+  test('invokeClaudeWithTool: respaldo Opus → Sonnet por defecto y registro de uso', async () => {
+    const fake = fakeClient((modelId) => (modelId === OPUS46 ? new Error('ThrottlingException') : toolReply({ ok: true })));
+    const out = await invokeClaudeWithTool<{ ok: boolean }>({ client: fake.client, systemPrompt: 'S', userPrompt: 'U', maxTokens: 100, tool: TOOL, task: 'ai-tasks.prueba' });
+    expect(out).toEqual({ ok: true });
+    expect(fake.sent.map((s) => s.modelId)).toEqual([OPUS46, SONNET46]);
+    expect(logged.map((l) => [l.llm_usage.task, l.llm_usage.model, l.llm_usage.ok])).toEqual([['ai-tasks.prueba', OPUS46, false], ['ai-tasks.prueba', SONNET46, true]]);
+    expect(warn.mock.calls[0][0]).toMatch(/^\[bedrock\]/);
+  });
+
+  test('invokeClaudeWithTool sin tarea: se registra con el nombre de la herramienta', async () => {
+    const fake = fakeClient(() => toolReply({ ok: true }));
+    await invokeClaudeWithTool({ client: fake.client, systemPrompt: 'S', userPrompt: 'U', maxTokens: 100, tool: TOOL, fallbackModel: null });
+    expect(logged[0].llm_usage.task).toBe('legacy.tool.emit');
+  });
+
+  test('invokeClaude: quita las vallas de código y salta el razonamiento de los 5.x', async () => {
+    const fake = fakeClient(() => ({
+      stop_reason: 'end_turn', usage: {},
+      content: [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'text', text: '```json\n{"a":1}\n```' }],
+    }));
+    const text = await invokeClaude({ client: fake.client, systemPrompt: 'S', userPrompt: 'U', maxTokens: 100, primaryModel: OPUS55, fallbackModel: null });
+    expect(text).toBe('{"a":1}');
+    expect(fake.sent[0].body).not.toHaveProperty('temperature');
+  });
+
+  test('invokeClaudeStream: cede el texto, manda el historial y reporta el uso', async () => {
+    const fake = fakeStreamClient(() => [
+      { type: 'message_start', message: { usage: { input_tokens: 40 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Ho' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'la' } },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } },
+    ]);
+    const usage: unknown[] = [];
+    const parts: string[] = [];
+    const history = [{ role: 'user' as const, content: 'a' }, { role: 'assistant' as const, content: 'b' }, { role: 'user' as const, content: 'c' }];
+    for await (const t of invokeClaudeStream({ client: fake.client, systemPrompt: 'S', maxTokens: 50, messages: history, temperature: 0.3, onUsage: (u) => usage.push(u), task: 'web.chat' })) parts.push(t);
+    expect(parts).toEqual(['Ho', 'la']);
+    expect(fake.sent[0].body).toEqual({ anthropic_version: 'bedrock-2023-05-31', max_tokens: 50, system: 'S', messages: history, temperature: 0.3 });
+    expect(usage).toEqual([{ inputTokens: 40, outputTokens: 2 }]);
+  });
+
+  test('invokeClaudeStream: si se corta a mitad, onUsage reporta lo ya contado', async () => {
+    const fake = fakeStreamClient(() => [
+      { type: 'message_start', message: { usage: { input_tokens: 40 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Ho' } },
+      new Error('corte'),
+    ]);
+    const usage: unknown[] = [];
+    const run = async () => { for await (const _ of invokeClaudeStream({ client: fake.client, systemPrompt: 'S', maxTokens: 50, userPrompt: 'x', onUsage: (u) => usage.push(u) })) { /* consume */ } };
+    await expect(run()).rejects.toThrow('corte');
+    expect(usage).toEqual([{ inputTokens: 40, outputTokens: 0 }]);
+  });
+
+  test('rejectsForcedToolChoice sigue respondiendo, ahora desde la tabla', () => {
+    expect(rejectsForcedToolChoice(OPUS55)).toBe(true);
+    expect(rejectsForcedToolChoice(OPUS46)).toBe(false);
+  });
+
+  test('motor de correos: sin respaldo de modelo y con la tarea por rol', async () => {
+    const fake = fakeClient(() => toolReply({ ok: true }));
+    const llm = createBedrockComposerLlm(fake.client);
+    await llm.invokeTool({ role: 'verifier', model: OPUS55, system: 'S', user: 'U', tool: TOOL, maxTokens: 900, temperature: 0 });
+    expect(fake.sent).toHaveLength(1);
+    expect(logged[0].llm_usage.task).toBe('composer.verifier');
+  });
+
+  test('asesor: RuntimeLLM manda el mismo cuerpo que buildRuntimeBody', async () => {
+    const advisorReq: AdvisorRequest = {
+      model: SONNET55, effort: 'medium', maxTokens: 800,
+      system: [{ type: 'text', text: 'manual', cache_control: { type: 'ephemeral', ttl: '1h' } }],
+      messages: [{ role: 'user', content: 'hola' }],
+      tools: [{ name: 't', description: 'd', input_schema: { type: 'object', properties: {}, additionalProperties: false }, strict: true }],
+    };
+    const fake = fakeClient(() => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 5, cache_read_input_tokens: 900, output_tokens: 2 } }));
+    const res = await new RuntimeLLM(fake.client).create(advisorReq);
+    expect(fake.sent[0].body).toEqual(buildRuntimeBody(advisorReq));
+    expect(res.usage).toMatchObject({ inputNew: 5, cacheRead: 900, output: 2 });
+    expect(logged[0].llm_usage.task).toBe('advisor');
   });
 });

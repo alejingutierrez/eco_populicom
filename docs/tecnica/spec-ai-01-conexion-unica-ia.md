@@ -1,6 +1,6 @@
 # Spec · AI-01, una sola conexión con la IA, más nueva y más barata
 
-Versión 0.2 · 2-dic-2026 · Spec aprobado por Alejandro el 2-dic con las recomendaciones de D1 a D6 (D5 sigue sin respuesta). P1 implementado en la rama, sin commit ni despliegue: ver sección 8.
+Versión 0.3 · 2-dic-2026 · Spec aprobado por Alejandro el 2-dic con las recomendaciones de D1 a D6 (D5 sigue sin respuesta). P1 en el PR #197 (commit 4f648cc). P2 implementado en la rama, sin commit ni despliegue: ver secciones 8 y 9.
 
 Fuentes del corte: fila `AI-01` de `~/Downloads/Backlog Echo.xlsx` (leída el 2-dic), tarea de Asana `1220756405764640` (sin comentarios; no se toca desde el 20-nov), `origin/main` en d49eaae, Cost Explorer y CloudWatch de la cuenta 863956448838 (sep–nov) y la configuración viva de los lambdas (2-dic). Rama de trabajo: `claude/ai-01-conexion-ia`, worktree `.claude/worktrees/ai-01-conexion`.
 
@@ -189,3 +189,32 @@ Sin commit, sin push, sin despliegue. No cambia nada en producción: ningún lam
 
 - Visto bueno para commit, push y PR de P1.
 - P2 a P6, en el orden de la sección 6.
+
+## 9. Estado de P2 (2-dic)
+
+### Hecho
+
+Sin commit ni despliegue. Mismos modelos y mismos prompts en todas partes.
+
+- **`bedrock.ts` ya no llama a Bedrock.** `invokeClaude`, `invokeClaudeWithTool` e `invokeClaudeStream` conservan su firma y delegan en la pieza; quedan marcadas como legado. Aceptan un `task` opcional para el registro; sin él, la llamada se registra como `legacy.tool.<herramienta>`, `legacy.text` o `legacy.stream`.
+- **Las tres funcionan ahora con los 5.x.** Antes, el chat (`invokeClaudeStream`) y `invokeClaude` devolvían 400 con Opus 5.5 y Sonnet 5.5 por la `temperature`, y `invokeClaude` leía solo el primer bloque de la respuesta, que en los 5.x es el razonamiento.
+- **Motor de correos**: `composer/bedrock-llm.ts` pasa la tarea por rol (`composer.analyst`, `composer.writer`, `composer.qa`, `composer.corrector`, `composer.verifier`). Sigue sin respaldo de modelo.
+- **Asesor**: `RuntimeLLM` es un adaptador sobre la pieza. Sus precios y su libro de tokens no se tocaron (ver «Falta»).
+- Todo lo que hoy pasa por estas funciones empieza a dejar una línea de registro por llamada con tokens y costo en cuanto se despliegue, sin tocar a quien llama.
+
+### Cómo se comprobó
+
+- Pruebas: 57 casos. Los cuerpos que enviaba `invokeClaudeWithTool` antes de AI-01 están escritos a mano en la prueba como referencia fija, para 4.6 y para 5.5; la envoltura y la pieza producen exactamente esos cuerpos. El asesor se compara contra `buildRuntimeBody`.
+- En vivo contra Bedrock, las tres envolturas con Opus 4.6, Opus 5.5 y Sonnet 5.5, y el asesor con Haiku 5.5: todas respondieron.
+- Bundles con esbuild: `eco-alerts`, que no llama a la IA, no arrastra la pieza; `eco-weekly-report`, `eco-ai-tasks` y `eco-narrative-cluster` sí la llevan.
+- No corrí el arnés de INT-02 contra las muestras: el cuerpo que recibe Bedrock es el mismo, así que el resultado del motor no puede cambiar por este paquete. Se corre antes de redesplegar `eco-weekly-report` (después del 4-dic).
+
+### Encontrado de paso (no es de este ítem)
+
+- **El despliegue de la web de `main` está fallando desde el PR #196** (corrida del 2-dic 16:41Z en d49eaae: «Deploy ECO Web to ECS», fallida). Producción sigue en 23937dc. La causa probable es un error de tipos: `apps/web/src/app/api/ai/metric-insight/composer.ts` línea 53 no declara `verifier` en `maxTokens`, y el rol se añadió en #196. Mientras no se arregle, ningún merge despliega la web, tampoco los de AI-01. No lo toqué.
+
+### Falta
+
+- Visto bueno para commit y push de P2 al PR #197.
+- Pasar los precios y el libro de tokens del asesor a los de la pieza. Hoy el asesor no le pone costo a Opus 5.5; con los precios nuevos sí lo tendría y su freno de «3 veces lo esperado» podría empezar a dispararse. Va aparte, con sus cifras esperadas revisadas.
+- P3 a P6.
