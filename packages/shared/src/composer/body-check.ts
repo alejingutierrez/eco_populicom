@@ -70,14 +70,29 @@ export function issueNameOf(facts: Record<string, Fact>, n: string): string | nu
   return label.match(/asunto «([^»]+)»/)?.[1] ?? null;
 }
 
-/** Asuntos cuyas cifras cita el texto sin nombrarlos. */
-function unnamedIssues(text: string, facts: Record<string, Fact>): string[] {
-  const ns = Array.from(new Set(markerIds(text).map((id) => id.match(/^issue_(\d+)_/)?.[1]).filter((x): x is string => !!x)));
-  const plain = text.replace(MARKER_RE, ' ');
-  return ns.filter((n) => {
-    const name = issueNameOf(facts, n);
-    return !!name && !namesIssue(plain, name);
+const issueNumbers = (text: string) => Array.from(new Set(markerIds(text).map((id) => id.match(/^issue_(\d+)_/)?.[1]).filter((x): x is string => !!x)));
+
+/**
+ * Asuntos cuyas cifras cita una oración sin nombrarlos. La oración cumple si
+ * nombra el asunto ella misma o ya lo nombró una oración anterior del bloque
+ * («El asunto de NFE lleva 30 días abierto. Acumula 72 menciones.»). Que el
+ * asunto aparezca DESPUÉS no basta: «El fallo sobre LUMA fue lo más visto:
+ * Telemundo concentró {{issue_1_voice_share}}. Por separado, el asunto de NFE…»
+ * le pega al fallo la cifra del asunto (Gobernadora, 1-dic-2026).
+ */
+function unnamedIssuesBySentence(text: string, facts: Record<string, Fact>): Array<{ index: number; n: string }> {
+  const sentences = splitSentences(text).map((s) => stripHtml(s));
+  const out: Array<{ index: number; n: string }> = [];
+  sentences.forEach((s, i) => {
+    for (const n of issueNumbers(s)) {
+      const name = issueNameOf(facts, n);
+      if (!name) continue;
+      const here = namesIssue(s.replace(MARKER_RE, ' '), name);
+      const before = sentences.slice(0, i).some((p) => namesIssue(p.replace(MARKER_RE, ' '), name));
+      if (!here && !before) out.push({ index: i, n });
+    }
   });
+  return out;
 }
 
 // ------------------------------------------------------------------ dominio sin respaldo
@@ -136,7 +151,7 @@ export function bodyClaimDefects(raw: Draft, ctx: BodyCheckContext): CodeDefect[
   const out: CodeDefect[] = [];
   for (const u of listDraftUnits(raw)) {
     if (u.kind === 'headline' || !stripHtml(u.text).trim()) continue;
-    for (const n of unnamedIssues(stripHtml(u.text), ctx.facts)) {
+    for (const n of new Set(unnamedIssuesBySentence(u.text, ctx.facts).map((x) => x.n))) {
       out.push({ where: u.where, type: 'asunto_sin_nombre', quote: `«${issueNameOf(ctx.facts, n)}»`, severity: 'hard' });
     }
     for (const s of splitSentences(u.text)) out.push(...sentenceDefects(s, u.text, u.where, ctx));
@@ -161,11 +176,11 @@ export function enforceBodyClaims(raw: Draft, ctx: BodyCheckContext): { draft: D
   const log: SafetyNetLogEntry[] = [];
   const draft = mapDraft(raw, (text, where, kind) => {
     if (kind === 'headline' || !stripHtml(text).trim()) return text;
-    const unnamed = unnamedIssues(stripHtml(text), ctx.facts);
+    const unnamed = unnamedIssuesBySentence(text, ctx.facts);
     const kept: string[] = [];
-    for (const s of splitSentences(text)) {
+    for (const [i, s] of splitSentences(text).entries()) {
       const reasons = sentenceDefects(s, text, where, ctx);
-      const mine = unnamed.filter((n) => markerIds(s).some((id) => id.startsWith(`issue_${n}_`)));
+      const mine = unnamed.filter((x) => x.index === i).map((x) => x.n);
       for (const n of mine) reasons.push({ where, type: 'asunto_sin_nombre', quote: `«${issueNameOf(ctx.facts, n)}»`, severity: 'hard' });
       if (reasons.length) log.push({ action: 'frase_removida', where, text: s, reasons });
       else kept.push(s);

@@ -57,6 +57,17 @@ export interface InvokeClaudeWithToolOptions<TInput> extends InvokeClaudeOptions
  * o saltos de línea no escapados — Bedrock garantiza shape del tool_use. Es
  * el método preferido para cualquier output estructurado nuevo.
  */
+/**
+ * Claude Opus 5.5, Sonnet 5.5 y Fable/Mythos 5.1 y 5.2 devuelven 400 con
+ * `tool_choice` forzado (`tool` / `any`) y con `temperature`: piensan siempre.
+ * Con ellos la herramienta va en `auto` y el prompt pide llamarla; si el
+ * modelo contesta en texto, `invokeClaudeWithTool` falla como con cualquier
+ * respuesta sin `tool_use` y el caller reintenta.
+ */
+export function rejectsForcedToolChoice(modelId: string): boolean {
+  return /claude-(opus-5-5|sonnet-5-5|fable-5-[12]|mythos-5-[12])/.test(modelId);
+}
+
 export async function invokeClaudeWithTool<TInput = unknown>(
   opts: InvokeClaudeWithToolOptions<TInput>,
 ): Promise<TInput> {
@@ -71,6 +82,7 @@ export async function invokeClaudeWithTool<TInput = unknown>(
   let lastErr: unknown = null;
   for (const modelId of ordered) {
     try {
+      const noForcedTool = rejectsForcedToolChoice(modelId);
       const response = await opts.client.send(new InvokeModelCommand({
         modelId,
         contentType: 'application/json',
@@ -79,14 +91,16 @@ export async function invokeClaudeWithTool<TInput = unknown>(
           anthropic_version: 'bedrock-2023-05-31',
           max_tokens: opts.maxTokens,
           system: opts.systemPrompt,
-          messages: [{ role: 'user', content: opts.userPrompt }],
-          temperature: opts.temperature ?? 0,
+          messages: [{ role: 'user', content: noForcedTool ? `${opts.userPrompt}
+
+Entrega tu respuesta ÚNICAMENTE llamando a la herramienta \`${opts.tool.name}\`. No escribas texto fuera de esa llamada.` : opts.userPrompt }],
+          ...(noForcedTool ? {} : { temperature: opts.temperature ?? 0 }),
           tools: [{
             name: opts.tool.name,
             description: opts.tool.description ?? '',
             input_schema: opts.tool.input_schema,
           }],
-          tool_choice: { type: 'tool', name: opts.tool.name },
+          tool_choice: noForcedTool ? { type: 'auto' } : { type: 'tool', name: opts.tool.name },
         }),
       }));
       const rawBody = response.body as unknown as Uint8Array;

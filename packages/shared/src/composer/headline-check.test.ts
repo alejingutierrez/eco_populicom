@@ -208,7 +208,7 @@ function mockLlm(handlers: Partial<Record<ComposerLlmRequest['role'], Handler>>)
   const llm: ComposerLlm = {
     async invokeTool(req) {
       calls.push(req);
-      const h = handlers[req.role];
+      const h = handlers[req.role] ?? (req.role === 'verifier' ? () => ({ findings: [] }) : undefined);
       if (!h) throw new Error(`sin handler para ${req.role}`);
       return h(req);
     },
@@ -225,7 +225,7 @@ test('compose: el titular con ausencia del redactor va al corrector con su expli
     corrector: () => ({ ...BODY, headline: 'Usuarios preguntaron por la panadería del Mes de la Manufactura' }),
   });
   const r = await compose('daily', fixtureInput(), { llm, ...fast });
-  assert.deepEqual(calls.map((c) => c.role), ['analyst', 'writer', 'qa', 'corrector']);
+  assert.deepEqual(calls.map((c) => c.role), ['analyst', 'writer', 'qa', 'corrector', 'verifier']);
   assert.match(calls[3].user, /titular_ausencia_sin_respaldo/);
   assert.match(calls[3].system + calls[3].user, /afirma que algo NO pasó/);
   assert.equal(r.final.headline, 'Usuarios preguntaron por la panadería del Mes de la Manufactura');
@@ -277,7 +277,7 @@ test('compose: un titular limpio no cambia y no hace correr al corrector', async
     qa: () => ({ defects: [] }),
   });
   const r = await compose('daily', fixtureInput(), { llm, ...fast });
-  assert.deepEqual(calls.map((c) => c.role), ['analyst', 'writer', 'qa']);
+  assert.deepEqual(calls.map((c) => c.role), ['analyst', 'writer', 'qa', 'verifier']);
   assert.deepEqual(r.composition.safetyNetLog, []);
-  assert.equal(r.composition.composerVersion, 'composer-1.3.0');
+  assert.equal(r.composition.composerVersion, 'composer-1.4.0');
 });

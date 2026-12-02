@@ -1,0 +1,119 @@
+/**
+ * Verificador final (INT-02, cierre). Corre con:
+ *   node_modules/.bin/tsx --test packages/shared/src/composer/verifier.test.ts
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { compose } from './compose';
+import { fixtureInput } from './test-fixtures';
+import type { ComposerLlm, ComposerLlmRequest, Draft } from './types';
+import { applyVerifierFindings, normalizeVerifierFindings, sentenceMatchesQuote, verifierBlocks, verifierUser, type VerifierFinding } from './verifier';
+
+const DRAFT: Draft = {
+  headline: 'Johnson & Johnson anuncia expansión en tres municipios',
+  paragraph: 'La gobernadora anunció el martes una inversión de <strong>Johnson & Johnson</strong>. Residente aseguró en entrevista con El Nuevo Día que le denegaron créditos contributivos. A 14 días el 27 % de las menciones es negativo y a 28 días el 28 %.',
+  highlights: ['Varios usuarios cuestionaron el anuncio: uno dijo que estos proyectos no se gestan en dos años y otro lo calificó de «logros falsos».', 'Primera Hora tituló la reacción como «un jonrón con las bases llenas».'],
+  insights: { negative: [], neutral: ['Artesanos celebraron el balance del programa.'], positive: [] },
+};
+const f = (block: string, quote: string, type: VerifierFinding['type'] = 'atribucion'): VerifierFinding => ({ block, quote, type, why: 'no lo dice la mención', evidence: '…' });
+
+test('bloques: los mismos códigos que ve quien revisa, sin HTML y sin vacíos', () => {
+  assert.deepEqual(verifierBlocks(DRAFT).map((b) => `${b.code}:${b.where}`), ['B1:titular', 'B2:párrafo', 'B3:viñeta 1', 'B4:viñeta 2', 'B5:insight neutral 1']);
+  assert.doesNotMatch(verifierBlocks(DRAFT)[1].text, /<strong>/);
+});
+
+test('aplica: quita la oración citada y deja el resto del bloque', () => {
+  const r = applyVerifierFindings(DRAFT, [f('B2', 'Residente aseguró en entrevista con El Nuevo Día que le denegaron créditos contributivos.')]);
+  assert.equal(r.draft.paragraph, 'La gobernadora anunció el martes una inversión de <strong>Johnson & Johnson</strong>. A 14 días el 27 % de las menciones es negativo y a 28 días el 28 %.');
+  assert.equal(r.log.length, 1);
+  assert.equal(r.log[0].action, 'frase_removida');
+  assert.equal(r.log[0].reasons[0].type, 'verificador');
+  assert.deepEqual(r.unapplied, []);
+});
+
+test('aplica: un ítem que queda vacío se retira; los demás no se mueven', () => {
+  const r = applyVerifierFindings(DRAFT, [f('B4', 'Primera Hora tituló la reacción como «un jonrón con las bases llenas».')]);
+  assert.equal(r.draft.highlights.length, 1);
+  assert.match(r.draft.highlights[0], /logros falsos/);
+  assert.equal(r.draft.insights?.neutral.length, 1);
+});
+
+test('aplica: la cita recortada o con otras comillas también se encuentra', () => {
+  assert.equal(sentenceMatchesQuote(DRAFT.highlights[0], 'Varios usuarios cuestionaron el anuncio: uno dijo que estos proyectos no se gestan en dos años y otro lo calificó de "logros falsos"'), true);
+  assert.equal(sentenceMatchesQuote(DRAFT.highlights[0], 'Primera Hora tituló la reacción'), false);
+});
+
+test('aplica: el titular no se toca, la oración de nivel tampoco, y la cita que no aparece queda sin aplicar', () => {
+  const r = applyVerifierFindings(DRAFT, [
+    f('B1', 'Johnson & Johnson anuncia expansión en tres municipios'),
+    f('B2', 'A 14 días el 27 % de las menciones es negativo y a 28 días el 28 %.', 'cifra_de_otro_sujeto'),
+    f('B3', 'Esta oración no está en el bloque y no debe quitar nada del texto.'),
+    f('B9', 'Bloque que no existe.'),
+  ]);
+  assert.deepEqual(r.draft, DRAFT);
+  assert.deepEqual(r.log, []);
+  assert.equal(r.unapplied.length, 4);
+});
+
+test('normaliza: código de bloque, tipo desconocido y entradas sin cita', () => {
+  const out = normalizeVerifierFindings({ findings: [{ block: '[b3] (viñeta 1)', quote: ' x ', type: 'raro', why: 'w', evidence: 'e' }, { block: 'B2', quote: '' }, 'basura'] });
+  assert.deepEqual(out, [{ block: 'B3', quote: 'x', type: 'otro', why: 'w', evidence: 'e' }]);
+  assert.throws(() => normalizeVerifierFindings({ findings: 'texto' }));
+});
+
+test('prompt: lleva hechos sin marcador, muestras y los bloques con su código', () => {
+  const input = fixtureInput();
+  const u = verifierUser({ agencyName: 'DDEC', scope: 'day', pkg: { dayLabel: 'domingo 1 de noviembre', startLabel: 'lunes 26 de octubre', endLabel: 'domingo 1 de noviembre', windowDays: 7 }, facts: { day_total: { id: 'day_total', value: 64, display: '64', label: 'menciones del día' } }, samples: input.samples, final: DRAFT });
+  assert.match(u, /day_total = 64/);
+  assert.match(u, /\[B3\] \(viñeta 1\) Varios usuarios/);
+  assert.match(u, /TAREA: revisa cada bloque/);
+});
+
+// ------------------------------------------------------------------ dentro de compose
+
+const FINDINGS = { threads: [], week: { negative: [], neutral: [], positive: [] } };
+const BODY = {
+  headline: 'Usuarios preguntaron por la panadería del Mes de la Manufactura',
+  paragraph: 'El domingo hubo {{day_total}} menciones. Una empleada de la panadería elogió sus beneficios.',
+  highlights: ['Un usuario preguntó la dirección.'],
+  insights: { negative: [], neutral: [], positive: [] },
+};
+function mockLlm(handlers: Partial<Record<ComposerLlmRequest['role'], (req: ComposerLlmRequest) => unknown>>) {
+  const calls: ComposerLlmRequest[] = [];
+  const llm: ComposerLlm = { async invokeTool(req) { calls.push(req); const h = handlers[req.role]; if (!h) throw new Error(`sin handler para ${req.role}`); return h(req); } };
+  return { llm, calls };
+}
+const fast = { sleep: async () => {}, backoffMs: 0, retries: 1 };
+
+test('compose: el verificador corre al final, sobre el texto rellenado, y su hallazgo se quita y se archiva', async () => {
+  const { llm, calls } = mockLlm({
+    analyst: () => FINDINGS, writer: () => BODY, qa: () => ({ defects: [] }),
+    verifier: () => ({ findings: [{ block: 'B2', quote: 'Una empleada de la panadería elogió sus beneficios.', type: 'persona', why: 'El comentario no dice que trabaje ahí.', evidence: '«La mejor compañía»' }] }),
+  });
+  const r = await compose('daily', fixtureInput(), { llm, ...fast });
+  assert.equal(calls.at(-1)?.role, 'verifier');
+  assert.equal(calls.at(-1)?.model, 'us.anthropic.claude-opus-5-5');
+  assert.match(calls.at(-1)!.user, /\[B2\] \(párrafo\) El domingo hubo 64 menciones\./);
+  assert.equal(r.final.paragraph, 'El domingo hubo 64 menciones.');
+  assert.equal(r.composition.verifier?.ran, true);
+  assert.equal(r.composition.verifier?.findings.length, 1);
+  assert.equal(r.composition.safetyNetLog.at(-1)?.reasons[0].type, 'verificador');
+  assert.equal(r.composition.models.verifier, 'us.anthropic.claude-opus-5-5');
+  assert.equal(r.ok, true);
+});
+
+test('compose: si el verificador falla, el correo sale como estaba y el fallo queda registrado', async () => {
+  const { llm } = mockLlm({ analyst: () => FINDINGS, writer: () => BODY, qa: () => ({ defects: [] }) });
+  const r = await compose('daily', fixtureInput(), { llm, ...fast });
+  assert.equal(r.final.paragraph, 'El domingo hubo 64 menciones. Una empleada de la panadería elogió sus beneficios.');
+  assert.equal(r.composition.verifier?.ran, false);
+  assert.match(r.composition.errors.join(' '), /verificador:/);
+  assert.equal(r.degraded, false);
+});
+
+test('compose: un perfil sin verificador no lo llama', async () => {
+  const { llm, calls } = mockLlm({ analyst: () => FINDINGS, writer: () => BODY, qa: () => ({ defects: [] }) });
+  const r = await compose('overview', fixtureInput(), { llm, ...fast });
+  assert.equal(calls.some((c) => c.role === 'verifier'), false);
+  assert.equal(r.composition.verifier, undefined);
+});

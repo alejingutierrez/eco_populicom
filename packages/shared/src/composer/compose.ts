@@ -12,20 +12,29 @@ import { bodyClaimDefects, enforceBodyClaims } from './body-check';
 import { buildFactPackage, type FactPackage } from './facts';
 import { enforceHeadline, hardHeadlineDefects, headlineDefects } from './headline-check';
 import { directionLevelDefects, enforceLevelRules } from './interpretation';
-import { buildLintContext, codeLint, fillDraft, hardDefects, headlineLengthDefects, lintDraft, type LintContext } from './lint';
+import { buildLintContext, codeLint, fillDraft, hardDefects, headlineLengthDefects, lintDraft, stripTags, type LintContext } from './lint';
 import { COMPOSER_PROFILES, getProfile, type ComposerProfile, type ComposerProfileId } from './profiles';
 import { COMPOSER_PROMPT_VERSION, COMPOSER_VERSION } from './prompts';
 import type { RoleCallRecord, RoleRuntime } from './roles/call';
 import { runAnalyst } from './roles/analyst';
 import { runCorrector } from './roles/corrector';
 import { runQa } from './roles/qa';
+import { runVerifier } from './roles/verifier';
 import { runWriter } from './roles/writer';
 import { deterministicHeadline, deterministicParagraph, safetyNet, type SafetyNetLogEntry } from './safety-net';
 import type { CodeDefect, ComposerInput, ComposerLlm, Draft, Findings, QaDefect, RoleModels } from './types';
+import { applyVerifierFindings, type VerifierFinding } from './verifier';
 import { VETOED_VERSION } from './vetoed';
 
 export const COMPOSER_MODEL_OPUS = 'us.anthropic.claude-opus-4-6-v1';
 export const COMPOSER_MODEL_SONNET = 'us.anthropic.claude-sonnet-4-6';
+/**
+ * Verificador final. Medido el 2-dic-2026 sobre 341 bloques ya revisados:
+ * Opus 5.5 vio 39 de 46 defectos confirmados con 16 bloques marcados de más
+ * (casi todos defectos reales que la revisión no había visto); Sonnet 5.5 vio
+ * 28 y Sonnet 4.6, 27 con 87 de más.
+ */
+export const COMPOSER_MODEL_VERIFIER = 'us.anthropic.claude-opus-5-5';
 
 /** Opus para analista, redactor y corrector; Sonnet para el QA (otra familia de jueces). */
 export const DEFAULT_ROLE_MODELS: RoleModels = {
@@ -33,6 +42,7 @@ export const DEFAULT_ROLE_MODELS: RoleModels = {
   writer: COMPOSER_MODEL_OPUS,
   qa: COMPOSER_MODEL_SONNET,
   corrector: COMPOSER_MODEL_OPUS,
+  verifier: COMPOSER_MODEL_VERIFIER,
 };
 
 export interface ComposeOptions {
@@ -125,6 +135,7 @@ export async function compose(
   let sentRaw: Draft | null = null;
   /** Avisos del titular enviado (dominio, ancla). */
   let headlineWarnings: CodeDefect[] = [];
+  let verifier: { ran: boolean; findings: VerifierFinding[]; unapplied: VerifierFinding[] } | undefined;
   let degraded = errors.length > 0;
 
   try {
@@ -241,6 +252,31 @@ export async function compose(
           ...(hl.warnings.length ? [{ action: 'aviso' as const, where: 'titular', text: final.headline, reasons: hl.warnings }] : []),
         ];
         stageSeconds.safety_net = secs(t);
+
+        // 6. Verificador final: coteja lo que se va a enviar contra las muestras y
+        // quita la oración que no se sostiene. Nunca bloquea: si falla, el correo
+        // sale como estaba y el fallo queda en el archivo.
+        if (profile.stages.verifier) {
+          t = Date.now();
+          const v = await runVerifier(rt, {
+            agencyName: input.agency?.name ?? '', scope: profile.scope, pkg, facts: pkg.facts, samples: input.samples ?? null, final,
+          }, models.verifier, profile.maxTokens.verifier);
+          calls.push(v.record);
+          if (v.value) {
+            const applied = applyVerifierFindings(final, v.value);
+            final = applied.draft;
+            if (!stripTags(final.paragraph).trim()) {
+              netLog.push({ action: 'parrafo_reemplazado', where: 'párrafo', text: final.paragraph, reasons: [] });
+              final.paragraph = deterministicParagraph(pkg, profile.scope);
+            }
+            netLog.push(...applied.log);
+            verifier = { ran: true, findings: v.value, unapplied: applied.unapplied };
+          } else {
+            verifier = { ran: false, findings: [], unapplied: [] };
+            errors.push(`verificador: ${v.record.errors.at(-1) ?? 'falló'}`);
+          }
+          stageSeconds.verifier = secs(t);
+        }
       }
     }
 
@@ -293,6 +329,7 @@ export async function compose(
     draft2,
     final,
     safetyNetLog: netLog,
+    ...(verifier ? { verifier } : {}),
     residualCodeProblems: residual,
     warnings,
     models: {
@@ -300,6 +337,7 @@ export async function compose(
       writer: models.writer,
       ...(profile.stages.qaAgent ? { qa: models.qa } : {}),
       ...(correctorRan ? { corrector: models.corrector } : {}),
+      ...(verifier ? { verifier: models.verifier } : {}),
     },
     calls,
     stageSeconds,

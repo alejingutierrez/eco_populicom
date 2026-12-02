@@ -8,6 +8,7 @@ import type { FactPackage } from './facts';
 import { stripTags } from './lint';
 import type { RoleCallRecord } from './roles/call';
 import type { SafetyNetLogEntry } from './safety-net';
+import type { VerifierFinding } from './verifier';
 import type { AnnotatedSampleSet, CodeDefect, ComposerInput, Draft, Fact, Findings, QaDefect, RoleModels } from './types';
 
 export interface Composition {
@@ -32,6 +33,8 @@ export interface Composition {
   draft2: Draft | null;
   final: Draft;
   safetyNetLog: SafetyNetLogEntry[];
+  /** Verificador final: lo que señaló (se quitó lo que está en `safetyNetLog` con tipo `verificador`) y lo que no se pudo aplicar. */
+  verifier?: { ran: boolean; findings: VerifierFinding[]; unapplied: VerifierFinding[] };
   /** Defectos duros que quedan en el texto final (debe ser vacío). */
   residualCodeProblems: CodeDefect[];
   /** Avisos blandos que quedan (p. ej. titular de más de 16 palabras). */
