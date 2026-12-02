@@ -13,7 +13,8 @@
  * Las fórmulas viven en `@eco/shared/metrics` — single source of truth para
  * `/api/eco-data`, `/api/ai/metric-insight` y este lambda.
  */
-import { BedrockRuntimeClient, InvokeModelCommand } from '@aws-sdk/client-bedrock-runtime';
+import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
+import { createLlm } from '@eco/shared/src/llm';
 import { SecretsManagerClient, GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
@@ -56,6 +57,7 @@ import {
 
 const sm = new SecretsManagerClient({});
 const bedrock = new BedrockRuntimeClient({});
+const llm = createLlm(bedrock, { warn: () => {} });
 const ses = new SESClient({});
 const s3 = new S3Client({});
 
@@ -1993,26 +1995,19 @@ async function generateCrisisEditorial(inputs: CrisisEditorialInputs): Promise<C
   let lastErr: unknown = null;
   for (const modelId of models) {
     try {
-      const response = await bedrock.send(new InvokeModelCommand({
-        modelId,
-        contentType: 'application/json',
-        accept: 'application/json',
-        body: JSON.stringify({
-          anthropic_version: 'bedrock-2023-05-31',
-          max_tokens: 1500,
-          system: CRISIS_EDITORIAL_SYSTEM_PROMPT,
-          messages: [{ role: 'user', content: userPrompt }],
-          temperature: 0,
-          tools: [tool],
-          tool_choice: { type: 'tool', name: tool.name },
-        }),
-      }));
-      const body = JSON.parse(new TextDecoder().decode(response.body));
-      const content: Array<{ type: string; name?: string; input?: unknown }> = body.content ?? [];
-      const toolUse = content.find((b) => b.type === 'tool_use' && b.name === tool.name);
-      if (!toolUse || typeof toolUse.input !== 'object' || toolUse.input === null) {
+      const { value } = await llm.structured<unknown>({
+        task: 'metrics-calculator.crisis-editorial',
+        model: modelId,
+        maxTokens: 1500,
+        system: CRISIS_EDITORIAL_SYSTEM_PROMPT,
+        messages: [{ role: 'user', content: userPrompt }],
+        temperature: 0,
+        tool,
+      });
+      if (typeof value !== 'object' || value === null) {
         throw new Error(`No tool_use block in ${modelId} response`);
       }
+      const toolUse = { input: value };
       const parsed = toolUse.input as Partial<CrisisEditorialOutput>;
       return {
         headline: String(parsed.headline ?? 'Alerta de crisis').slice(0, 200),

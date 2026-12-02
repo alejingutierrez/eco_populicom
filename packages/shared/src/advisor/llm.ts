@@ -2,6 +2,7 @@
 // perfiles us.*. El cliente se inyecta (`send`) como en bedrock.ts; el comando del
 // SDK se importa en dinámico para no empaquetarlo en apps/web.
 
+import { createLlm, type Llm, type LlmRequest, type LlmResponse } from '../llm/client';
 import { ADVISOR_PRICING, type AdvisorEffort } from './models';
 
 // ---- Tipos de mensaje --------------------------------------------------------
@@ -167,114 +168,39 @@ export function costOf(model: string, u: AdvisorUsage): number | null {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type BedrockClientLike = { send: (cmd: any) => Promise<any> };
 
-type RawUsage = {
-  input_tokens?: number;
-  output_tokens?: number;
-  cache_creation_input_tokens?: number;
-  cache_read_input_tokens?: number;
-  cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number };
-};
-
-function toUsage(raw: RawUsage | undefined): AdvisorUsage {
-  const w5 = raw?.cache_creation?.ephemeral_5m_input_tokens ?? 0;
-  const w1 = raw?.cache_creation?.ephemeral_1h_input_tokens ?? 0;
-  const writeTotal = raw?.cache_creation_input_tokens ?? 0;
+/** Request del asesor → request de la conexión única. Sin temperature ni herramienta forzada (spec §5.2). */
+function toLlmRequest(req: AdvisorRequest): LlmRequest {
   return {
-    inputNew: raw?.input_tokens ?? 0,
-    cacheWrite5m: w5,
-    // Si no viene el desglose, el total de escritura se cuenta como 1 h (la familia A/B lo usa así).
-    cacheWrite1h: w5 + w1 === 0 ? writeTotal : w1,
-    cacheRead: raw?.cache_read_input_tokens ?? 0,
-    output: raw?.output_tokens ?? 0,
+    task: 'advisor',
+    model: req.model,
+    maxTokens: req.maxTokens,
+    effort: req.effort,
+    thinking: 'summarized',
+    system: req.system,
+    messages: req.messages,
+    tools: req.tools,
+    outputSchema: req.outputSchema,
   };
 }
 
+function toAdvisorResponse(res: LlmResponse): AdvisorResponse {
+  return { model: res.model, stopReason: res.stopReason, content: res.content, usage: res.usage, ms: res.ms };
+}
+
+/** Adaptador delgado sobre la conexión única (`../llm`): el transporte y el registro de uso viven allí. */
 export class RuntimeLLM implements AdvisorLLM {
-  constructor(private readonly client: BedrockClientLike) {}
+  private readonly llm: Llm;
+
+  constructor(client: BedrockClientLike) {
+    this.llm = createLlm(client);
+  }
 
   async create(req: AdvisorRequest): Promise<AdvisorResponse> {
-    const { InvokeModelCommand } = await import('@aws-sdk/client-bedrock-runtime');
-    const t0 = Date.now();
-    const out = await this.client.send(
-      new InvokeModelCommand({
-        modelId: req.model,
-        contentType: 'application/json',
-        accept: 'application/json',
-        body: JSON.stringify(buildRuntimeBody(req)),
-      }),
-    );
-    const r = JSON.parse(Buffer.from(out.body).toString('utf8'));
-    return {
-      model: r.model ?? req.model,
-      stopReason: r.stop_reason ?? 'end_turn',
-      content: r.content ?? [],
-      usage: toUsage(r.usage),
-      ms: Date.now() - t0,
-    };
+    return toAdvisorResponse(await this.llm.create(toLlmRequest(req)));
   }
 
   async stream(req: AdvisorRequest, handlers: AdvisorStreamHandlers = {}): Promise<AdvisorResponse> {
-    const { InvokeModelWithResponseStreamCommand } = await import('@aws-sdk/client-bedrock-runtime');
-    const t0 = Date.now();
-    const out = await this.client.send(
-      new InvokeModelWithResponseStreamCommand({
-        modelId: req.model,
-        contentType: 'application/json',
-        accept: 'application/json',
-        body: JSON.stringify(buildRuntimeBody(req)),
-      }),
-    );
-
-    // Acumuladores por índice de bloque.
-    const blocks: Array<{ type: string; text?: string; id?: string; name?: string; json?: string; signature?: string }> = [];
-    let usage: RawUsage = {};
-    let stopReason = 'end_turn';
-    let model = req.model;
-
-    for await (const chunk of out.body) {
-      if (!chunk.chunk) continue;
-      const ev = JSON.parse(Buffer.from(chunk.chunk.bytes).toString('utf8'));
-      switch (ev.type) {
-        case 'message_start':
-          model = ev.message?.model ?? model;
-          usage = { ...usage, ...(ev.message?.usage ?? {}) };
-          break;
-        case 'content_block_start': {
-          const cb = ev.content_block;
-          blocks[ev.index] = { type: cb.type, text: cb.text ?? '', id: cb.id, name: cb.name, json: '' };
-          break;
-        }
-        case 'content_block_delta': {
-          const b = blocks[ev.index];
-          if (!b) break;
-          if (ev.delta?.type === 'text_delta') {
-            b.text = (b.text ?? '') + ev.delta.text;
-            handlers.onTextDelta?.(ev.delta.text);
-          } else if (ev.delta?.type === 'input_json_delta') {
-            b.json = (b.json ?? '') + ev.delta.partial_json;
-          } else if (ev.delta?.type === 'thinking_delta') {
-            b.text = (b.text ?? '') + ev.delta.thinking;
-          } else if (ev.delta?.type === 'signature_delta') {
-            b.signature = (b.signature ?? '') + ev.delta.signature;
-          }
-          break;
-        }
-        case 'message_delta':
-          stopReason = ev.delta?.stop_reason ?? stopReason;
-          usage = { ...usage, ...(ev.usage ?? {}) };
-          break;
-        default:
-          break;
-      }
-    }
-
-    const content: AdvisorContentBlock[] = blocks.filter(Boolean).map((b): AdvisorContentBlock => {
-      if (b.type === 'tool_use') return { type: 'tool_use', id: b.id!, name: b.name!, input: b.json ? JSON.parse(b.json) : {} };
-      if (b.type === 'thinking') return { type: 'thinking', thinking: b.text ?? '', signature: b.signature ?? '' };
-      return { type: 'text', text: b.text ?? '' };
-    });
-
-    return { model, stopReason, content, usage: toUsage(usage), ms: Date.now() - t0 };
+    return toAdvisorResponse(await this.llm.stream(toLlmRequest(req), handlers.onTextDelta));
   }
 }
 

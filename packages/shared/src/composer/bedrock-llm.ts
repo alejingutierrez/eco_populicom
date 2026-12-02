@@ -32,6 +32,7 @@ export function createBedrockComposerLlm(client: BedrockClientLike, opts: Bedroc
         fallbackModel: opts.fallbackModel ?? null,
         temperature: req.temperature ?? 0,
         tool: req.tool,
+        task: `composer.${req.role}`,
       }),
   };
 }

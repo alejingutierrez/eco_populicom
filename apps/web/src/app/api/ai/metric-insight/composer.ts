@@ -50,7 +50,7 @@ TAREA (rol REDACTOR): explica en el modal de la métrica POR QUÉ tiene el valor
 - paragraph: 2 o 3 oraciones (unas 60 palabras). Cita el valor y su banda tal como vienen (el valor solo con su marcador; la banda con la palabra del contexto), di si subió o bajó contra el periodo previo con su marcador y qué tópicos lo explican, con sus marcadores. No expliques la fórmula ni recomiendes acciones.
 - highlights: lista vacía.
 Responde con la herramienta.`,
-  maxTokens: { analyst: 0, writer: 900, qa: 0, corrector: 900 },
+  maxTokens: { analyst: 0, writer: 900, qa: 0, corrector: 900, verifier: 0 },
 };
 
 const r1 = (n: number) => Math.round(n * 10) / 10;

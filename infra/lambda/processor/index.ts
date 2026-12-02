@@ -1,4 +1,4 @@
-import { BedrockRuntimeClient, InvokeModelCommand } from '@aws-sdk/client-bedrock-runtime';
+import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { SecretsManagerClient, GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -6,6 +6,7 @@ import { createHash } from 'crypto';
 import type { Context, SQSEvent, SQSRecord } from 'aws-lambda';
 import type { BrandwatchMention, NlpAnalysis } from '@eco/shared';
 import { TOPIC_SLUGS_BY_AGENCY, TOPICS_BY_AGENCY, AGENCY_NLP_CONTEXT, TOPIC_ROUTING_RULES, MUNICIPALITY_SLUGS, extractMunicipalitiesFromText, scrapeImageForMention, fetchArticleText, isExpiringImageUrl, mirrorImage, mentionPlatformKey, type ArticleTextResult } from '@eco/shared';
+import { createLlm } from '@eco/shared/src/llm';
 import { buildEmbeddingInput, embedText, toPgvectorLiteral } from '../lib/embeddings';
 import { EXISTING_MENTIONS_SQL, MENTION_CONFLICT_TARGET, mentionKey, selectNewRecords, type BatchEntry } from '../lib/mention-keys';
 import {
@@ -16,6 +17,7 @@ import { deriveMentionKind, type MentionKind } from '../lib/mention-kind';
 import { resolveParent, type ParentResolution } from '../lib/parent-resolver';
 
 const bedrock = new BedrockRuntimeClient({});
+const llm = createLlm(bedrock, { warn: () => {} });
 const sqs = new SQSClient({});
 const sm = new SecretsManagerClient({});
 const s3 = new S3Client({});
@@ -804,24 +806,19 @@ async function classifyMention(
   let lastErr: unknown = null;
   for (const modelId of modelsToTry) {
     try {
-      const response = await bedrock.send(
-        new InvokeModelCommand({
-          modelId,
-          contentType: 'application/json',
-          accept: 'application/json',
-          body: JSON.stringify({
-            anthropic_version: 'bedrock-2023-05-31',
-            max_tokens: 1024,
-            temperature: 0.1,
-            messages: [{ role: 'user', content: prompt }],
-            tools: [classifyTool],
-            tool_choice: { type: 'tool', name: 'classify_mention' },
-          }),
-        }),
-      );
-      const responseBody = JSON.parse(new TextDecoder().decode(response.body));
-      const blocks = (responseBody.content ?? []) as Array<{ type: string; input?: unknown }>;
-      const toolUse = blocks.find((b) => b.type === 'tool_use');
+      // Mismo cuerpo de siempre (un solo mensaje, herramienta forzada); la
+      // conexión única lo adapta al modelo y registra tokens y costo.
+      const response = await llm.create({
+        task: 'processor.classify',
+        model: modelId,
+        maxTokens: 1024,
+        temperature: 0.1,
+        messages: [{ role: 'user', content: prompt }],
+        tools: [classifyTool],
+        forceTool: 'classify_mention',
+      });
+      const responseBody = { stop_reason: response.stopReason };
+      const toolUse = response.content.find((b) => b.type === 'tool_use') as { type: 'tool_use'; input?: unknown } | undefined;
       if (!toolUse?.input) {
         lastErr = new Error(`Bedrock returned no tool_use block (stop_reason=${responseBody.stop_reason})`);
         continue;
