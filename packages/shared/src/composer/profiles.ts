@@ -26,6 +26,8 @@ export interface ComposerProfile {
     qaAgent: boolean;
     /** El corrector corre solo si hay defectos (agente o código). */
     corrector: boolean;
+    /** Verificador final: coteja el texto que se va a enviar contra las muestras y quita lo que no se sostiene. */
+    verifier?: boolean;
   };
   includeTodaySamples: boolean;
   systemBase: string;
@@ -120,13 +122,14 @@ TAREA (rol REDACTOR): escribe un texto breve en UNA sola pasada:
 - highlights: 0 a 3 viñetas, cada una cuenta un hecho.
 Responde con la herramienta.`;
 
-const OPUS_TOKENS = { analyst: 5000, writer: 4000, qa: 3000, corrector: 4000 };
+/** El verificador piensa siempre (Opus 5.5): su tope cubre el razonamiento y la lista. */
+const OPUS_TOKENS = { analyst: 5000, writer: 4000, qa: 3000, corrector: 4000, verifier: 8000 };
 
 export const COMPOSER_PROFILES: Record<ComposerProfileId, ComposerProfile> = {
   daily: {
     id: 'daily', subjectTag: 'Diario', scope: 'day',
     shape: { insights: true, comparison: false },
-    stages: { analyst: true, qaAgent: true, corrector: true },
+    stages: { analyst: true, qaAgent: true, corrector: true, verifier: true },
     includeTodaySamples: true,
     systemBase: COMPOSER_EMAIL_SYSTEM_BASE,
     analystTask: ANALYST_DAY, writerTask: WRITER_DAILY, qaTask: QA_TASK, correctorTask: CORRECTOR_TASK,
@@ -135,7 +138,7 @@ export const COMPOSER_PROFILES: Record<ComposerProfileId, ComposerProfile> = {
   weekly: {
     id: 'weekly', subjectTag: 'Semanal', scope: 'period',
     shape: { insights: true, comparison: true },
-    stages: { analyst: true, qaAgent: true, corrector: true },
+    stages: { analyst: true, qaAgent: true, corrector: true, verifier: true },
     includeTodaySamples: false,
     systemBase: COMPOSER_WEEKLY_EMAIL_SYSTEM_BASE,
     analystTask: ANALYST_PERIOD, writerTask: WRITER_WEEKLY, qaTask: QA_TASK, correctorTask: CORRECTOR_TASK,
@@ -167,7 +170,7 @@ export const COMPOSER_PROFILES: Record<ComposerProfileId, ComposerProfile> = {
     includeTodaySamples: false,
     systemBase: COMPOSER_WEB_SYSTEM_BASE,
     analystTask: '', writerTask: WRITER_LIGHT, qaTask: QA_TASK, correctorTask: CORRECTOR_TASK,
-    maxTokens: { analyst: 0, writer: 1500, qa: 1500, corrector: 1500 },
+    maxTokens: { analyst: 0, writer: 1500, qa: 1500, corrector: 1500, verifier: 0 },
   },
 };
 

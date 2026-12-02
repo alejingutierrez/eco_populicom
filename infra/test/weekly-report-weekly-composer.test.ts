@@ -185,6 +185,7 @@ function llmOk(): { llm: ComposerLlm; calls: ComposerLlmRequest[] } {
         calls.push(req);
         if (req.role === 'analyst') return FINDINGS;
         if (req.role === 'writer' || req.role === 'corrector') return DRAFT;
+        if (req.role === 'verifier') return { findings: [] };
         return { defects: [] };
       },
     },
@@ -206,7 +207,7 @@ describe('perfil weekly con plazo', () => {
     const c = t.result!.composition;
     expect(c.profile).toBe('weekly');
     expect(isSendableComposition(c)).toBe(true);
-    expect(calls.map((x) => x.role)).toEqual(['analyst', 'writer', 'qa']);
+    expect(calls.map((x) => x.role)).toEqual(['analyst', 'writer', 'qa', 'verifier']);
     // El perfil semanal no manda las muestras del día al prompt.
     expect(calls[0].user).not.toMatch(/MENCIONES MÁS RECIENTES DEL DÍA RESUMIDO/);
     expect(calls[0].user).toMatch(/\{\{week_total_delta_abs\}\} = \d+  \(menciones de (MÁS|MENOS) que el periodo previo/);

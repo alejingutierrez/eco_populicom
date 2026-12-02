@@ -107,6 +107,7 @@ describe('en el motor', () => {
         if (req.role === 'analyst') return FINDINGS;
         if (req.role === 'writer') return writer;
         if (req.role === 'corrector') return corrector;
+        if (req.role === 'verifier') return { findings: [] };
         return { defects: [] };
       },
     };
@@ -118,7 +119,7 @@ describe('en el motor', () => {
     const good = draft(`El volumen de la semana ${agree} {{${deltaId}}}. Varios usuarios preguntaron por la panadería.`);
     const { r, calls } = await run(bad, good);
     expect(r.composition.qa.code.map((d) => d.type)).toContain('direccion_contradice_cifra');
-    expect(calls.at(-1)!.role).toBe('corrector');
+    expect(calls.at(-2)!.role).toBe('corrector');
     expect(r.final.paragraph).toBe(`El volumen de la semana ${agree} ${Math.abs(value)} %. Varios usuarios preguntaron por la panadería.`);
     expect(r.composition.residualCodeProblems).toEqual([]);
   });

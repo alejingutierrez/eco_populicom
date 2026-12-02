@@ -36,6 +36,7 @@ function llmOk(): { llm: ComposerLlm; calls: ComposerLlmRequest[] } {
         calls.push(req);
         if (req.role === 'analyst') return FINDINGS;
         if (req.role === 'writer' || req.role === 'corrector') return DRAFT;
+        if (req.role === 'verifier') return { findings: [] };
         return { defects: [] };
       },
     },
@@ -71,6 +72,7 @@ describe('composición guardada vs datos del envío', () => {
       async invokeTool(req) {
         if (req.role === 'analyst') return FINDINGS;
         if (req.role === 'writer' || req.role === 'corrector') return bad;
+        if (req.role === 'verifier') return { findings: [] };
         return { defects: [] };
       },
     };
@@ -133,7 +135,7 @@ describe('plazo y fallos del motor', () => {
     const { llm, calls } = llmOk();
     const t = await composeWithDeadline(fixtureInput(), { llm, dryRun: true, deadlineMs: 5_000, options: fast });
     expect(isSendableComposition(t.result!.composition)).toBe(true);
-    expect(calls.map((c) => c.role)).toEqual(['analyst', 'writer', 'qa']);
+    expect(calls.map((c) => c.role)).toEqual(['analyst', 'writer', 'qa', 'verifier']);
   });
 });
 

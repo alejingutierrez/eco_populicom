@@ -260,3 +260,38 @@ Prueba retroactiva: `scripts/int-02-cuerpo-backtest.ts`. Los 11 casos son defect
 - Citas y fechas atribuidas al medio equivocado (14 de los 34 defectos). Necesitan cotejar el texto con las muestras, no con los hechos.
 
 **Falta.** Desplegar 1.3.0, medir los Diarios del 1 y 2-dic y repetir la muestra sobre correos del motor nuevo.
+
+## 10. Tercera vuelta: verificador final (2-dic)
+
+**Segunda medición (motor 1.3.0).** Los 6 Diarios del 1 y 2-dic, 65 bloques, dos pasadas de agentes y cotejo: 12 bloques con defecto, 18,5 %. No bajó. Ninguno de los 12 era de los que ve el código: cita o encuadre atribuido a quien no lo dijo (6), «se limitó a / la única / sin menciones» (3), fecha de la nota tomada por la del hecho (1), una persona contada como dos (1) y la cifra de un asunto en otra oración del mismo bloque (1).
+
+**Causa.** El QA por modelo revisa el primer borrador. Lo que escribe el corrector sale sin que nadie lo coteje contra las menciones.
+
+**Diseño.** Un rol nuevo, `verifier`, al final de `compose` (después de la red de seguridad y del chequeo del titular):
+
+1. Recibe el texto ya rellenado, por bloques (`B1`, `B2`…), con los hechos y las muestras.
+2. Devuelve la oración exacta que la evidencia contradice, con tipo, motivo y la cita que la desmiente.
+3. El código quita esa oración (`applyVerifierFindings`). No reescribe.
+4. Nunca bloquea: si la llamada falla, el correo sale como estaba y el fallo queda en `composition.errors`.
+
+No toca el titular (0 defectos en 30) ni la oración de nivel que añade el código. Lo que señaló queda en `composition.verifier` y cada oración quitada, en `safetyNetLog` con tipo `verificador`. El relleno de una composición guardada vuelve a aplicar los mismos hallazgos.
+
+**Modelo.** Medido sobre los 30 correos ya revisados (341 bloques, 46 defectos confirmados), con `scripts/int-02-verificador-backtest.ts`:
+
+| Modelo | Detecta de 46 | Bloques marcados de más | Segundos por correo |
+|---|---|---|---|
+| Opus 5.5 | 39 (85 %) | 16 | 17 |
+| Sonnet 5.5 | 28 (61 %) | 8 | 12 |
+| Sonnet 4.6 | 27 (59 %) | 87 | 16 |
+
+Queda Opus 5.5. De los bloques que marcó de más en la primera corrida, casi todos eran defectos reales que la revisión no había visto (PAC-TECH presentado como AbbVie, «varios» con dos comentarios, la encuesta de «votantes PNP» que era de votantes de la gobernadora): la tasa real era mayor que la medida.
+
+**Costo en texto.** En los 30 correos quita 66 oraciones (mediana 2 por correo, máximo 6) y retira enteros 30 de 281 ítems. Ningún párrafo queda vacío.
+
+**Cliente de Bedrock.** Opus 5.5 y Sonnet 5.5 devuelven 400 con `tool_choice` forzado y con `temperature`. `invokeClaudeWithTool` usa con ellos `tool_choice: auto` y pide la herramienta en el prompt (`rejectsForcedToolChoice`). Los demás modelos no cambian.
+
+**También en esta vuelta.** `asunto_sin_nombre` mira la oración: la cifra de un asunto tiene que ir en una oración que lo nombre o después de una que lo nombró.
+
+**Motor 1.4.0, prompts v1.6.** Pruebas: 67 del motor, 640 de la web, 327 de infra. De punta a punta en local (Gobernadora 30-nov y DDEC 1-dic): el verificador tardó 15 s y quitó dos oraciones en cada uno.
+
+**Lo que no se sabe todavía.** La tasa con el verificador en producción. La medición de arriba es sobre texto ya enviado; hay que repetir la muestra con correos del motor 1.4.0.

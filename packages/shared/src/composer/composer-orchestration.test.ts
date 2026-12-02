@@ -31,7 +31,7 @@ function mockLlm(handlers: Partial<Record<ComposerLlmRequest['role'], Handler>>)
     async invokeTool(req) {
       calls.push(req);
       count[req.role] = (count[req.role] ?? 0) + 1;
-      const h = handlers[req.role];
+      const h = handlers[req.role] ?? (req.role === 'verifier' ? () => ({ findings: [] }) : undefined);
       if (!h) throw new Error(`sin handler para ${req.role}`);
       return h(req, count[req.role]);
     },
@@ -44,8 +44,8 @@ const fast = { sleep: async () => {}, backoffMs: 0 };
 test('diario sin defectos: analista → redactor → QA, sin corrector', async () => {
   const { llm, calls } = mockLlm({ analyst: () => FINDINGS, writer: () => CLEAN_DRAFT, qa: () => ({ defects: [] }) });
   const r = await compose('daily', fixtureInput(), { llm, ...fast });
-  assert.deepEqual(calls.map((c) => c.role), ['analyst', 'writer', 'qa']);
-  assert.deepEqual(calls.map((c) => c.model), [DEFAULT_ROLE_MODELS.analyst, DEFAULT_ROLE_MODELS.writer, DEFAULT_ROLE_MODELS.qa]);
+  assert.deepEqual(calls.map((c) => c.role), ['analyst', 'writer', 'qa', 'verifier']);
+  assert.deepEqual(calls.map((c) => c.model), [DEFAULT_ROLE_MODELS.analyst, DEFAULT_ROLE_MODELS.writer, DEFAULT_ROLE_MODELS.qa, DEFAULT_ROLE_MODELS.verifier]);
   assert.equal(r.ok, true);
   assert.equal(r.composition.correctorRan, false);
   assert.equal(r.final.paragraph, 'El domingo hubo 64 menciones. Varios usuarios preguntaron por la panadería.');
@@ -66,7 +66,7 @@ test('QA con defectos: corre el corrector y su borrador es el final', async () =
     corrector: () => CLEAN_DRAFT,
   });
   const r = await compose('daily', fixtureInput(), { llm, ...fast });
-  assert.deepEqual(calls.map((c) => c.role), ['analyst', 'writer', 'qa', 'corrector']);
+  assert.deepEqual(calls.map((c) => c.role), ['analyst', 'writer', 'qa', 'corrector', 'verifier']);
   assert.match(calls[3].user, /DEFECTOS A CORREGIR/);
   assert.match(calls[3].user, /no hubo cobertura de prensa/);
   assert.equal(r.composition.correctorRan, true);
@@ -82,7 +82,7 @@ test('defecto de código (vetado) dispara el corrector aunque el QA no vea nada'
     corrector: () => CLEAN_DRAFT,
   });
   const r = await compose('daily', fixtureInput(), { llm, ...fast });
-  assert.deepEqual(calls.map((c) => c.role), ['analyst', 'writer', 'qa', 'corrector']);
+  assert.deepEqual(calls.map((c) => c.role), ['analyst', 'writer', 'qa', 'corrector', 'verifier']);
   assert.ok(r.composition.qa.code.some((d) => d.type === 'tono_dramatico'));
   assert.equal(r.final.headline, CLEAN_DRAFT.headline);
 });

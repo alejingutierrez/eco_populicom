@@ -229,7 +229,9 @@ export type CodeDefectType =
   /** INT-02 (cierre): «la mayor parte de la negatividad» sin una cifra del bloque que pase de la mitad. */
   | 'dominio_sin_respaldo'
   /** INT-02 (cierre): un conteo usado como dinero («{{issue_3_week}} mil dólares»). */
-  | 'marcador_como_monto';
+  | 'marcador_como_monto'
+  /** INT-02 (cierre): oración que el verificador final señaló contra las muestras. */
+  | 'verificador';
 
 /**
  * Defecto detectado por código. `hard`: la red de seguridad actúa (quita la
@@ -266,6 +268,6 @@ export interface ComposerLlm {
   invokeTool(req: ComposerLlmRequest): Promise<unknown>;
 }
 
-export type ComposerRole = 'analyst' | 'writer' | 'qa' | 'corrector';
+export type ComposerRole = 'analyst' | 'writer' | 'qa' | 'corrector' | 'verifier';
 
 export type RoleModels = Record<ComposerRole, string>;
