@@ -195,6 +195,7 @@ export async function POST(request: NextRequest): Promise<Response> {
             fallbackModel: FALLBACK_MODEL,
             temperature: 0.3,
             onUsage: (u) => { usage = u; },
+            task: 'web.chat',
           })) {
             full += delta;
             try {

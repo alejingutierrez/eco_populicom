@@ -1,6 +1,6 @@
 # Spec · AI-01, una sola conexión con la IA, más nueva y más barata
 
-Versión 0.3 · 2-dic-2026 · Spec aprobado por Alejandro el 2-dic con las recomendaciones de D1 a D6 (D5 sigue sin respuesta). P1 en el PR #197 (commit 4f648cc). P2 implementado en la rama, sin commit ni despliegue: ver secciones 8 y 9.
+Versión 0.4 · 2-dic-2026 · Spec aprobado por Alejandro el 2-dic con las recomendaciones de D1 a D6 (D5 sigue sin respuesta). P1 en el PR #197 (commit 4f648cc). P2 en el mismo PR (df0abae). P3 implementado en la rama, sin commit ni despliegue: ver secciones 8 a 10.
 
 Fuentes del corte: fila `AI-01` de `~/Downloads/Backlog Echo.xlsx` (leída el 2-dic), tarea de Asana `1220756405764640` (sin comentarios; no se toca desde el 20-nov), `origin/main` en d49eaae, Cost Explorer y CloudWatch de la cuenta 863956448838 (sep–nov) y la configuración viva de los lambdas (2-dic). Rama de trabajo: `claude/ai-01-conexion-ia`, worktree `.claude/worktrees/ai-01-conexion`.
 
@@ -218,3 +218,44 @@ Sin commit ni despliegue. Mismos modelos y mismos prompts en todas partes.
 - Visto bueno para commit y push de P2 al PR #197.
 - Pasar los precios y el libro de tokens del asesor a los de la pieza. Hoy el asesor no le pone costo a Opus 5.5; con los precios nuevos sí lo tendría y su freno de «3 veces lo esperado» podría empezar a dispararse. Va aparte, con sus cifras esperadas revisadas.
 - P3 a P6.
+
+## 10. Estado de P3 (2-dic)
+
+### Hecho
+
+Sin commit ni despliegue. Mismos modelos y **mismos prompts**.
+
+- **`eco-processor`** (clasificador): la llamada a mano pasa por la pieza con la tarea `processor.classify`. El cuerpo que recibe Bedrock es idéntico al de antes y queda fijado en una prueba. El enfriamiento ante throttling y el paso al modelo de respaldo siguen en el lambda, sin cambios.
+- **`eco-metrics-calculator`** (texto del correo de crisis): tarea `metrics-calculator.crisis-editorial`.
+- **`eco-weekly-report`** (resúmenes fuera del motor): tarea `weekly-report.<herramienta>`.
+- **Chat de la web**: tarea `web.chat`. El resto de rutas y `eco-ai-tasks` ya pasaban por `bedrock.ts`; se registran por el nombre de su herramienta (`legacy.tool.<herramienta>`).
+- Ya no queda ningún `InvokeModelCommand` para Claude fuera de la pieza en lambdas ni en la web. Quedan `lib/embeddings.ts` (Nova, fuera del ítem), `eco-migration` (ver abajo) y dos scripts de evaluación.
+
+### Lo que cambió respecto al diseño
+
+- **El prompt del clasificador no se reordenó en este paquete.** El clasificador tiene versiones de prompt selladas en cada mención (`nlp_prompt_version`) y una prueba que exige que el prompt de siempre no cambie ni un carácter. Reordenarlo es una versión nueva de prompt y mueve resultados, igual que cambiar de modelo. Las dos cosas se evalúan juntas, con una sola muestra, en P5. Así P3 se puede desplegar sin riesgo para los datos.
+- Un cambio menor de comportamiento: en el correo de crisis y en los resúmenes de `eco-weekly-report`, una respuesta cortada por `max_tokens` ahora pasa al modelo de respaldo. Antes, el correo de crisis aceptaba la respuesta cortada tal como viniera.
+- `eco-migration` no se tocó: su llamada a Haiku 4.5 vive en acciones que solo existen en el bundle desplegado. Se usa a mano y casi nunca; queda fuera salvo que lo pidas.
+
+### Bundles vivos contra git (antes de redesplegar)
+
+Comparé las fuentes de los bundles desplegados (traen sourcemap) con `main`:
+
+| Lambda | Desplegado | Resultado |
+|---|---|---|
+| `eco-processor` | 30-nov | 30 fuentes propias, todas están en el historial de `main`. Sin código huérfano |
+| `eco-metrics-calculator` | 24-nov | 35 fuentes propias, todas en el historial de `main`. Sin código huérfano |
+
+Los dos están más viejos que `main`, así que **redesplegarlos trae también cambios ya mergeados que aún no llevan**:
+
+- Los dos: `composer/interpretation.ts`, `prompts.ts` y `profiles.ts` de INT-02 (#195 y #196).
+- `eco-metrics-calculator`: además `topics.ts` de DAT-03 (#193, el tópico del Secretario del DDEC), que hoy no tiene.
+
+`eco-weekly-report` no se redespliega hasta después de la medición de INT-02 (4-dic); `eco-ai-tasks` y `eco-narrative-cluster` se comparan cuando les toque.
+
+### Falta
+
+- Visto bueno para commit y push de P3.
+- Despliegue, un lambda por vez y con visto bueno en cada uno: primero `eco-processor`.
+- Filtro de métricas por tarea en CloudWatch (CDK), cuando los lambdas ya emitan.
+- P4 a P6.

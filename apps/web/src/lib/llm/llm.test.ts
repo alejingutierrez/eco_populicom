@@ -196,6 +196,33 @@ describe('cuerpo del request: igual que las conexiones que reemplaza', () => {
   });
 });
 
+describe('cuerpo del request: clasificador de menciones (eco-processor)', () => {
+  // Cuerpo que enviaba el processor a mano antes de AI-01 (main en d49eaae).
+  const classifyTool = { name: 'classify_mention', description: 'Registra la clasificación.', input_schema: { type: 'object', properties: {}, required: [] } };
+  const req: LlmRequest = {
+    task: 'processor.classify', model: OPUS46, maxTokens: 1024, temperature: 0.1,
+    messages: [{ role: 'user', content: 'PROMPT' }], tools: [classifyTool], forceTool: 'classify_mention',
+  };
+
+  test('Opus 4.6 y Sonnet 4.6: idéntico al de antes', () => {
+    for (const model of [OPUS46, SONNET46]) {
+      expect(buildBody(req, model)).toEqual({
+        anthropic_version: 'bedrock-2023-05-31',
+        max_tokens: 1024,
+        temperature: 0.1,
+        messages: [{ role: 'user', content: 'PROMPT' }],
+        tools: [classifyTool],
+        tool_choice: { type: 'tool', name: 'classify_mention' },
+      });
+    }
+  });
+
+  test('una herramienta sin descripción se envía sin ese campo', () => {
+    const { description: _d, ...bare } = classifyTool;
+    expect((buildBody({ ...req, tools: [bare] }).tools as unknown[])[0]).toEqual(bare);
+  });
+});
+
 describe('cuerpo del request: reglas por modelo', () => {
   const base: LlmRequest = { task: 't', model: OPUS46, maxTokens: 500, messages: [{ role: 'user', content: 'hola' }] };
 

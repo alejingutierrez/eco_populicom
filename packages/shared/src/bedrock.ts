@@ -90,7 +90,8 @@ export async function invokeClaudeWithTool<TInput = unknown>(
     system: opts.systemPrompt,
     messages: [{ role: 'user', content: opts.userPrompt }],
     temperature: opts.temperature ?? 0,
-    tool: opts.tool,
+    // La conexión antigua siempre mandó `description` (vacía si faltaba): se conserva.
+    tool: { ...opts.tool, description: opts.tool.description ?? '' },
     validate: opts.validate,
   });
   return value;

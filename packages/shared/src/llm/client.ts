@@ -157,7 +157,7 @@ export function buildBody(req: LlmRequest, model: string = req.model): Record<st
 
   if (req.tools?.length) {
     body.tools = req.tools.map((t) => {
-      const tool: Record<string, unknown> = { name: t.name, description: t.description ?? '', input_schema: t.input_schema };
+      const tool: Record<string, unknown> = { name: t.name, ...(t.description !== undefined ? { description: t.description } : {}), input_schema: t.input_schema };
       if (t.strict && caps.structuredOutput) tool.strict = true;
       if (t.cache_control) tool.cache_control = t.cache_control;
       return tool;
