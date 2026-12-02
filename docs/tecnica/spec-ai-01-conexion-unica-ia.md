@@ -259,3 +259,17 @@ Los dos están más viejos que `main`, así que **redesplegarlos trae también c
 - Despliegue, un lambda por vez y con visto bueno en cada uno: primero `eco-processor`.
 - Filtro de métricas por tarea en CloudWatch (CDK), cuando los lambdas ya emitan.
 - P4 a P6.
+
+### Despliegue de `eco-processor` (2-dic 17:18Z)
+
+- Desplegado desde e69d453 con esbuild (minificado, con sourcemap, como lo hace CDK). Contra el bundle anterior solo añade las tres fuentes de la pieza y dos archivos del motor de correos que el processor no usa (entran por el barrel).
+- Primeras 3 menciones tras el despliegue: clasificadas y guardadas, 0 fallos. Cada una dejó su línea de registro: unos 4,100 tokens de entrada y 280 de salida, **$0.03 por mención** en Opus 4.6, sin caché.
+- Vuelta atrás: el zip anterior (30-nov, sha `voTNNk…`) está en la carpeta de notas de la sesión como `eco-processor-vivo-2026-11-30-voTNNk.zip`; se revierte con `aws lambda update-function-code`.
+- Consulta del gasto por tarea (Logs Insights, grupo `/aws/lambda/eco-processor`): `filter ispresent(llm_usage.task) | stats count(), sum(llm_usage.costUsd), sum(llm_usage.usage.inputNew) by llm_usage.task, llm_usage.model`.
+
+### Despliegue de `eco-metrics-calculator` (2-dic 17:21Z)
+
+- Desplegado desde e69d453, mismo empaquetado. Contra el bundle anterior añade las tres fuentes de la pieza y los dos archivos del motor que no usa; además lleva ya `topics.ts` de DAT-03 (#193).
+- Probado con la vista previa del correo de crisis de DDEC (`previewCrisis`, no envía ni escribe): devolvió el correo completo y dejó su línea de registro: 5,591 tokens de entrada y 1,112 de salida, **$0.06 por correo de crisis** en Opus 4.6.
+- Dos corridas (la vista previa y una programada) sin errores.
+- Vuelta atrás: `eco-metrics-calculator-vivo-2026-11-24-EL-oxQ.zip` en la carpeta de notas de la sesión.
