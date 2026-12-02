@@ -35,7 +35,11 @@ export interface ComposerProfile {
   writerTask: string;
   qaTask: string;
   correctorTask: string;
-  maxTokens: Record<ComposerRole, number>;
+  /**
+   * Tope por rol. El del verificador es opcional: los perfiles definidos fuera
+   * de este archivo (p. ej. el de `metric-insight` en apps/web) no lo usan.
+   */
+  maxTokens: Record<Exclude<ComposerRole, 'verifier'>, number> & { verifier?: number };
 }
 
 const QA_TASK = `

@@ -35,6 +35,8 @@ export const COMPOSER_MODEL_SONNET = 'us.anthropic.claude-sonnet-4-6';
  * 28 y Sonnet 4.6, 27 con 87 de más.
  */
 export const COMPOSER_MODEL_VERIFIER = 'us.anthropic.claude-opus-5-5';
+/** El verificador piensa siempre: el tope cubre el razonamiento y la lista. */
+const DEFAULT_VERIFIER_MAX_TOKENS = 8000;
 
 /** Opus para analista, redactor y corrector; Sonnet para el QA (otra familia de jueces). */
 export const DEFAULT_ROLE_MODELS: RoleModels = {
@@ -260,7 +262,7 @@ export async function compose(
           t = Date.now();
           const v = await runVerifier(rt, {
             agencyName: input.agency?.name ?? '', scope: profile.scope, pkg, facts: pkg.facts, samples: input.samples ?? null, final,
-          }, models.verifier, profile.maxTokens.verifier);
+          }, models.verifier, profile.maxTokens.verifier ?? DEFAULT_VERIFIER_MAX_TOKENS);
           calls.push(v.record);
           if (v.value) {
             const applied = applyVerifierFindings(final, v.value);
