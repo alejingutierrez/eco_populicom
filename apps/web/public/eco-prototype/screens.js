@@ -7233,6 +7233,55 @@ function OverviewAsuntos({ state, onOpenNarrative }) {
 }
 
 
+// Los rótulos de los picos NO SE PISAN. Antes iban todos en la misma franja
+// (y = 14): dos picos en días seguidos —lunes y martes de una misma noticia—
+// escribían sus frases una encima de otra y no se leía ninguna. Cada rótulo
+// toma la primera franja donde cabe, probando su lado natural y el contrario;
+// si no cabe en ninguna, se abre otra franja debajo y el gráfico crece.
+// Se colocan del pico mayor al menor, y el que no encuentra sitio limpio ni
+// abriendo franja se queda SIN rótulo (su día sigue sombreado): pasa en móvil,
+// donde una frase ocupa casi todo el ancho y cualquier otra cruzaría su guía.
+// Mejor un rótulo legible que tres encimados.
+// También cuenta como obstáculo la guía vertical: la de un pico cruza todas
+// las franjas que quedan por debajo de la suya.
+const OV_PEAK_ROW = 36;   // alto de una franja: título (12px) + detalle (11px) + aire
+const OV_PEAK_GAP = 12;   // aire mínimo entre dos rótulos de la misma franja
+function ovPeakLayout(items, width, splitX) {
+  // items: [{ key, cx, textW }] · devuelve { byKey: { key: { row, tx } }, rows }
+  const W = Math.max(width, 1);
+  const placed = [];
+  const byKey = {};
+  const hits = (a0, a1, b0, b1, gap) => a0 < b1 + gap && a1 > b0 - gap;
+  items.forEach((it) => {
+    const end = it.cx > splitX;
+    const txOf = (toLeft) => Math.max(2, Math.min(W - it.textW - 2, toLeft ? it.cx - 8 - it.textW : it.cx + 8));
+    const sides = [txOf(end), txOf(!end)];
+    let pick = null;
+    for (let row = 0; !pick && row <= placed.length; row++) {
+      for (const tx of sides) {
+        const x0 = tx, x1 = tx + it.textW;
+        const free = placed.every((q) => {
+          // otro rótulo en la misma franja
+          if (q.row === row && hits(x0, x1, q.x0, q.x1, OV_PEAK_GAP)) return false;
+          // la guía de uno de más arriba atraviesa esta franja
+          if (q.row < row && hits(x0, x1, q.cx, q.cx, 6)) return false;
+          // mi guía atravesaría un rótulo de una franja inferior
+          if (q.row > row && hits(it.cx, it.cx, q.x0, q.x1, 6)) return false;
+          return true;
+        });
+        if (free) { pick = { row, tx }; break; }
+      }
+    }
+    if (!pick) return;
+    // El rótulo no cupo a ningún lado de su marcador y lo tapa: la guía se
+    // corta debajo del texto en vez de atravesarlo.
+    pick.covers = pick.tx < it.cx + 4 && pick.tx + it.textW > it.cx - 4;
+    placed.push({ row: pick.row, x0: pick.tx, x1: pick.tx + it.textW, cx: it.cx });
+    byKey[it.key] = pick;
+  });
+  return { byKey, rows: placed.reduce((m, q) => Math.max(m, q.row + 1), 0) };
+}
+
 // Barras apiladas por día con la ventana previa en gris a la izquierda, los
 // días pico rotulados y, debajo del eje, la cinta del riesgo de crisis diario.
 // Una sola escala vertical para las dos ventanas (así se comparan).
@@ -7254,10 +7303,24 @@ function OverviewTrendChart({ days, prev, crisisDaily, peaks, onDayClick }) {
   const hasPeaks = Object.keys(peakBy).length > 0;
   // Arriba, dos franjas que no se tocan: los rótulos de los picos (y 14–33)
   // y, debajo, las etiquetas de las dos ventanas (padT - 10).
-  const padL = hasCrisis ? 48 : 34, padR = 8, padT = hasPeaks ? 66 : (prev ? 30 : 12), padB = hasCrisis ? 50 : 26;
-  const H = 280 + (hasPeaks ? 20 : 0);
-  const iw = Math.max(10, w - padL - padR), ih = H - padT - padB;
+  const padL = hasCrisis ? 48 : 34, padR = 8, padB = hasCrisis ? 50 : 26;
+  const iw = Math.max(10, w - padL - padR);
   const bw = iw / Math.max(1, all.length);
+  // Los rótulos se colocan ANTES de fijar el alto: cada franja de más que
+  // haga falta para que no se pisen se le suma al gráfico, no se le quita
+  // al trazado.
+  const peakSub = (p) => `${p.total} menciones · ${p.negative} negativas`;
+  const peakLay = ovPeakLayout(
+    all.map((d, i) => {
+      const p = !d.isPrev && peakBy[d.fullDate];
+      if (!p) return null;
+      return { key: d.fullDate, total: p.total || 0, cx: padL + i * bw + bw / 2, textW: Math.max(String(p.label).length * 6.9, peakSub(p).length * 6.7) };
+    }).filter(Boolean).sort((a, b) => b.total - a.total),
+    w, padL + iw * 0.62);
+  const extraRows = Math.max(0, peakLay.rows - 1) * OV_PEAK_ROW;
+  const padT = (hasPeaks ? 66 : (prev ? 30 : 12)) + extraRows;
+  const H = 280 + (hasPeaks ? 20 : 0) + extraRows;
+  const ih = H - padT - padB;
   const y = (v) => padT + ih - (v / yMax) * ih;
   const labelEvery = Math.max(1, Math.ceil(46 / bw));
   const showValues = bw >= 22;
@@ -7322,18 +7385,16 @@ function OverviewTrendChart({ days, prev, crisisDaily, peaks, onDayClick }) {
           if (!p) return null;
           const cx = xOf(i) + bw / 2;
           const top = y(tot(d)) - (showValues ? 18 : 6);
-          const yA = 14;
-          // El rótulo va a la derecha del marcador, o a la izquierda si el pico
-          // está en el último tercio; y nunca se sale del dibujo (en móvil el
-          // gráfico mide ~300px y un rótulo de 40 caracteres no cabe centrado).
-          const sub = `${p.total} menciones · ${p.negative} negativas`;
-          const textW = Math.max(String(p.label).length * 6.9, sub.length * 6.7);
-          const end = cx > padL + iw * 0.62;
-          const tx = Math.max(2, Math.min(Math.max(w, 1) - textW - 2, end ? cx - 8 - textW : cx + 8));
+          const lay = peakLay.byKey[d.fullDate];
+          if (!lay) return null;
+          // Cada franja baja OV_PEAK_ROW; el marcador y su guía van con ella.
+          const yA = 14 + lay.row * OV_PEAK_ROW;
+          const sub = peakSub(p);
+          const tx = lay.tx;
           return (
             <g key={'pk' + i} pointerEvents="none">
-              <line x1={cx} x2={cx} y1={Math.max(yA, top)} y2={yA} stroke="var(--text-2)" />
-              <circle cx={cx} cy={yA} r={2.5} fill="var(--text)" />
+              <line x1={cx} x2={cx} y1={Math.max(lay.covers ? yA + 26 : yA, top)} y2={lay.covers ? yA + 26 : yA} stroke="var(--text-2)" />
+              {!lay.covers && <circle cx={cx} cy={yA} r={2.5} fill="var(--text)" />}
               <text x={tx} y={yA + 4} style={{ fontSize: 12, fontWeight: 600, fill: 'var(--text)' }}>{p.label}</text>
               <text x={tx} y={yA + 19} className="num" style={{ fontSize: 11, fill: 'var(--text-3)' }}>{sub}</text>
             </g>
