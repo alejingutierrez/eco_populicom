@@ -1,23 +1,24 @@
 /**
- * Preview local del template de alerta de crisis.
+ * Preview local del template de alerta de crisis («Primera plana», dic 2026).
  *
- * Genera un HTML con datos mock que cubren los casos típicos:
- * - Banda ALERTA (score=0.55, severidad=0.65, velocidad=0.51)
- * - 3 tópicos negativos con shares variados (100%, 80%, 75%) para verificar
- *   que la barra horizontal escala bien tanto en saturación total como en
- *   shares parciales
- * - 1 municipio (San Juan) para ver el caso "lista corta" después del
- *   rediseño que stackea verticalmente — no debe quedar visualmente raro
- * - Hero image opcional (foto de prensa típica del periodo) + thumbnails
- *   en la sección de Enlaces
- * - 3 voces representativas con tonos distintos (neg/neu/pos) para
- *   validar el color de la línea izquierda del pull-quote
+ * Datos de ejemplo: el episodio que abrió la marcha del Día de Indignación
+ * Nacional (Gobernadora, viernes 27 nov 2026). Cubre los casos típicos:
+ * - Banda ALERTA con el indicador recién sobre el umbral (41% contra 40%)
+ * - Franja de cifras con velocidad, y la nota del día previo y de hace 24 h
+ * - 14 días de indicador: solo el último cruza el umbral
+ * - 3 motivos con titular, cuerpo de 3 párrafos, atención prioritaria
+ *   (campo opcional: hoy ningún lambda lo produce), 3 voces y 4 menciones,
+ *   unas con miniatura y otras sin ella
+ * - Foto de la nota opcional
  *
- * Desde COR-02 (nov 2026) escribe los TRES correos del episodio:
- *   crisis-alert-preview.html    primer aviso
- *   crisis-reaviso-preview.html  reaviso, con el bloque «Episodio abierto»
- *   crisis-cierre-preview.html   cierre del episodio
+ * Los textos son ilustrativos: la prosa no lleva conteos de menciones (las
+ * cifras van en la franja y en la tabla).
+ *
+ * Escribe los CUATRO correos del episodio (COR-02, nov 2026):
+ *   crisis-alert-preview.html        primer aviso
+ *   crisis-reaviso-preview.html      reaviso (banda CRISIS), con «Episodio abierto»
  *   crisis-dia-cerrado-preview.html  aviso por un día que cruzó el umbral ya cerrado
+ *   crisis-cierre-preview.html       cierre del episodio
  *
  * Uso: tsx scripts/preview-crisis-alert.ts
  *      → escribe en apps/web/public/emails/
@@ -32,168 +33,185 @@ import {
 } from '../packages/shared/src/email/render-crisis-alert.ts';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { SAMPLE_AGENCY, mockImage } from './lib/preview-sample.ts';
+
+// En producción: la foto de una noticia del episodio y la imagen de cada post.
+const MOCK_HERO = mockImage(1136, 600, 'Foto de una nota del episodio');
+const MOCK_THUMB = mockImage(144, 144, 'foto');
+
+// Indicador de crisis del 14 al 27 nov: solo el último día cruza el umbral.
+const TREND_DAYS = ['14 nov', '15 nov', '16 nov', '17 nov', '18 nov', '19 nov', '20 nov', '21 nov', '22 nov', '23 nov', '24 nov', '25 nov', '26 nov', '27 nov'];
+const TREND_SCORES = [12, 9, 14, 18, 11, 8, 15, 22, 19, 13, 16, 24, 29, 41];
 
 const data: CrisisAlertRenderData = {
-  agencyName: 'Departamento de Desarrollo Económico y Comercio',
-  agencyShortName: 'DDEC',
-  detectedAtLabel: '18 may · 1:42 p.m. AST',
-  triggerDayLabel: '18 may',
+  agencyName: SAMPLE_AGENCY.agencyName,
+  agencyShortName: SAMPLE_AGENCY.agencyShortName,
+  detectedAtLabel: '27 nov · 2:10 p.m. AST',
+  triggerDayLabel: '27 nov',
   band: 'ALERTA',
 
   metrics: {
-    crisisRiskScore: 0.557,
-    crisisRiskScore24hAgo: 0.24,
-    crisisSeverity: 0.654,
-    volumeVsAvg7Pct: 132,
+    crisisRiskScore: 0.41,
+    crisisRiskScore24hAgo: 0.29,
+    crisisSeverity: 0.88,
+    volumeVsAvg7Pct: 58,
   },
 
   volume: {
-    totalMentions: 131,
-    negativeCount: 60,
-    negativeShare: 0.458,
-    prevDayTotal: 43,
-    prevDayNegative: 16,
+    totalMentions: 57,
+    negativeCount: 30,
+    negativeShare: 30 / 57,
+    prevDayTotal: 52,
+    prevDayNegative: 14,
   },
 
   topNegativeTopics: [
-    { topic: 'Críticas / Controversias', total: 16, negative: 16, negativeShare: 1.0 },
-    { topic: 'Gestión del Secretario', total: 5, negative: 4, negativeShare: 0.80 },
-    { topic: 'Permisos / Reforma', total: 4, negative: 3, negativeShare: 0.75 },
+    { topic: 'Críticas y Controversias', total: 22, negative: 18, negativeShare: 18 / 22 },
+    { topic: 'Economía y Asuntos Fiscales', total: 14, negative: 8, negativeShare: 8 / 14 },
+    { topic: 'Gestión Institucional y Faceta Personal', total: 9, negative: 4, negativeShare: 4 / 9 },
   ],
 
   topNegativeMunicipalities: [
-    { municipality: 'San Juan', total: 7, negative: 7 },
+    { municipality: 'San Juan', total: 31, negative: 19 },
   ],
 
   highlightedMentions: [
     {
-      sourceLabel: 'Twitter',
-      snippet: 'Los permisos del DDEC siguen tardando meses. ¿Cuántas empresas más tienen que cerrar antes de que actúen?',
-      url: 'https://twitter.com/x/status/1',
-      publishedAtLabel: '18 may, 11:42 a.m.',
-      imageUrl: 'https://picsum.photos/seed/twitter-permisos/200/200',
+      sourceLabel: 'Puerto Rico La Isla',
+      networkLabel: 'Facebook',
+      snippet: 'Más de 4,000 manifestantes marchan en Hato Rey y bloquean el Expreso Las Américas en el Día de Indignación Nacional.',
+      url: 'https://www.facebook.com/ejemplo/posts/1',
+      publishedAtLabel: '27 nov, 11:05 a.m.',
+      engagementLabel: '1,726 interacciones',
+      imageUrl: MOCK_THUMB,
     },
     {
-      sourceLabel: 'ElNuevoDia.com',
-      snippet: 'Empresarios denuncian demoras en la oficina de permisos y exigen respuestas al Secretario sobre las solicitudes pendientes.',
-      url: 'https://elnuevodia.com/x',
-      publishedAtLabel: '18 may, 9:15 a.m.',
-      imageUrl: 'https://picsum.photos/seed/end-permisos/600/400',
-    },
-    {
-      sourceLabel: 'Facebook',
-      snippet: 'Llevo 8 meses esperando la aprobación de mi negocio. El DDEC no contesta los correos ni el teléfono.',
-      url: 'https://facebook.com/x/posts/1',
-      publishedAtLabel: '17 may, 8:30 p.m.',
+      sourceLabel: 'Jay Fonseca',
+      networkLabel: 'Facebook',
+      snippet: 'Miles marchan en las inmediaciones de Plaza Las Américas con reclamos de justicia salarial, retiro digno y servicios esenciales.',
+      url: 'https://www.facebook.com/ejemplo/posts/2',
+      publishedAtLabel: '27 nov, 12:40 p.m.',
+      engagementLabel: '1,262 interacciones',
       imageUrl: null,
     },
     {
-      sourceLabel: 'PrimeraHora.com',
-      snippet: 'El DDEC reporta avances en la reforma de permisos, pero el sector privado mantiene su escepticismo.',
-      url: 'https://primerahora.com/x',
-      publishedAtLabel: '17 may, 2:00 p.m.',
-      imageUrl: 'https://picsum.photos/seed/primera-permisos/600/400',
+      sourceLabel: 'Noticentro (WAPA)',
+      networkLabel: 'Instagram',
+      snippet: 'Más de 30 organizaciones convocan a protestar contra «las acciones e inacciones» del gobierno.',
+      url: 'https://www.instagram.com/p/ejemplo3',
+      publishedAtLabel: '27 nov, 9:30 a.m.',
+      engagementLabel: '798 interacciones',
+      imageUrl: MOCK_THUMB,
+    },
+    {
+      sourceLabel: 'El Vocero',
+      networkLabel: 'Noticias',
+      snippet: 'Trabajadores, jubilados y ambientalistas piden respuestas por el alto costo de vida, el deterioro de los servicios esenciales y las deudas con empleados públicos.',
+      url: 'https://www.elvocero.com/ejemplo',
+      publishedAtLabel: '27 nov, 1:15 p.m.',
+      imageUrl: MOCK_THUMB,
     },
   ],
 
-  // Mock de 14 días: pico el 28-abr, valle, segundo pico el 18-may (56%).
-  scoreTrend: ['5 may', '6 may', '7 may', '8 may', '9 may', '10 may', '11 may',
-    '12 may', '13 may', '14 may', '15 may', '16 may', '17 may', '18 may']
-    .map((label, i) => ({ label, score: [29, 28, 28, 18, 12, 17, 18, 24, 24, 19, 20, 33, 24, 56][i] })),
+  scoreTrend: TREND_DAYS.map((label, i) => ({ label, score: TREND_SCORES[i] })),
   scoreThreshold: 40,
 
-  heroImageUrl: 'https://picsum.photos/seed/ddec-crisis-hero/1200/630',
-  heroImageCaption: 'Foto: portada · ElNuevoDia.com · 18 may',
+  heroImageUrl: MOCK_HERO,
+  heroImageCaption: 'Foto: El Vocero · 27 nov',
 
   editorial: {
-    headline: 'DDEC en banda ALERTA tras pico de quejas sobre permisos y crítica al Secretario',
-    lede: 'Se observan señales elevadas en Críticas / Controversias: el volumen subió de 43 a 131 menciones (Δ +205%) con 46% negativas, concentradas en San Juan.',
+    headline: 'Miles marcharon en Hato Rey en el Día de Indignación Nacional contra el gobierno de González Colón',
+    lede: 'Más de 30 organizaciones convocaron la marcha en las inmediaciones de Plaza Las Américas, con reclamos de justicia salarial, retiro digno y servicios esenciales dirigidos a la gobernadora.',
     bodyParagraphsHtml: [
-      'El 18 de mayo el flujo de menciones triplicó al día previo (<strong>131 vs 43</strong>), con un Crisis Score que pasó de <strong>24% a 56%</strong>. La banda actual es <strong>ALERTA</strong>, impulsada por una concentración negativa de 65% y un volumen muy por encima de lo usual de los últimos 30 días.',
-      'La conversación se concentra en <strong>Críticas / Controversias</strong>, donde el 100% de las 16 menciones del tópico son negativas. La queja predominante es la <strong>demora en los permisos</strong>: empresarios y ciudadanos describen esperas de meses, llamadas sin respuesta y reclamos sobre la reforma anunciada por el Secretario.',
-      'La concentración geográfica es total en <strong>San Juan</strong> (7/7 menciones negativas, 100%). Medios tradicionales como ElNuevoDia.com y PrimeraHora.com replicaron las críticas, lo que amplificó el volumen en redes en las horas posteriores. El día previo el indicador estaba en banda NORMAL.',
+      'El viernes 27, más de 30 organizaciones marcharon en Hato Rey, en las inmediaciones de Plaza Las Américas, en lo que llamaron el <strong>Día de Indignación Nacional</strong>. La convocatoria llamó a protestar contra «las acciones e inacciones» del gobierno, reportó Noticentro (WAPA).',
+      'Los reclamos son de <strong>costo de vida y servicios</strong>: trabajadores, jubilados y ambientalistas pidieron respuestas por el alto costo de vida, el deterioro de los servicios esenciales y las deudas con empleados públicos, según El Vocero.',
+      'La marcha <strong>bloqueó el Expreso Las Américas</strong> y Puerto Rico La Isla reportó más de 4,000 manifestantes. La conversación del día se concentró en publicaciones de medios y de figuras con mucho alcance en Facebook e Instagram.',
     ],
     representativeVoices: [
       {
-        quote: 'Los permisos del DDEC siguen tardando meses; cada semana cierra otra empresa antes de obtener respuesta.',
-        attribution: 'Twitter · 18 may',
+        quote: 'Más de 30 organizaciones llaman a protestar contra las acciones e inacciones del gobierno.',
+        attribution: 'Noticentro (WAPA) · 27 nov',
         tone: 'negative',
       },
       {
-        quote: 'Llevo ocho meses esperando aprobación y la oficina no contesta correos ni el teléfono.',
-        attribution: 'Comentario en Facebook · 17 may',
+        quote: 'Trabajadores, jubilados y ambientalistas reclaman por el costo de vida, los servicios esenciales y las deudas con empleados públicos.',
+        attribution: 'El Vocero · 27 nov',
         tone: 'negative',
       },
       {
-        quote: 'El DDEC reporta avances en la reforma, pero el sector privado mantiene escepticismo.',
-        attribution: 'PrimeraHora.com · 17 may',
+        quote: 'La marcha bloquea el Expreso Las Américas; hay más de 4,000 manifestantes.',
+        attribution: 'Puerto Rico La Isla · 27 nov',
         tone: 'neutral',
       },
     ],
     drivers: [
       {
-        label: 'Concentración negativa total',
-        description: 'El tópico Críticas / Controversias registra 16 de 16 menciones negativas (100% del tópico).',
+        label: 'La convocatoria reunió a más de 30 organizaciones',
+        description: 'Llamaron a protestar contra «las acciones e inacciones» del gobierno, reportó Noticentro (WAPA).',
       },
       {
-        label: 'Salto de volumen',
-        description: 'El volumen pasó de 43 a 131 menciones en 24 horas (+205%), muy por encima de lo usual del mes.',
+        label: 'Los reclamos son de costo de vida y servicios',
+        description: 'Trabajadores, jubilados y ambientalistas pidieron respuestas por el alto costo de vida, el deterioro de los servicios esenciales y las deudas con empleados públicos, según El Vocero.',
       },
       {
-        label: 'Cobertura en medios',
-        description: 'ElNuevoDia.com y PrimeraHora.com replicaron la queja, amplificando el alcance en redes.',
+        label: 'La marcha bloqueó el Expreso Las Américas',
+        description: 'Puerto Rico La Isla reportó más de 4,000 manifestantes.',
       },
     ],
-    closing: 'El indicador cruza umbral por primera vez en mayo. La concentración geográfica y el volumen anómalo se ubican en el cuartil superior del histórico de 30 días.',
+    closing: 'Es la primera vez en dos semanas que el indicador cruza el umbral.',
   },
 
-  dashboardUrl: 'https://citizenecho.com/overview?agency=ddecpr&ver=crisis',
+  // Campo opcional de «Primera plana»: hoy ningún lambda lo produce.
+  attention: 'Tener a mano la posición sobre los tres reclamos de la marcha: justicia salarial, retiro digno y servicios esenciales.',
+
+  dashboardUrl: `https://citizenecho.com/overview?agency=${SAMPLE_AGENCY.slug}&ver=crisis`,
 };
 
 // __dirname (no cwd): el preview debe aterrizar en el repo del script aunque
 // se invoque con tsx desde el monorepo principal.
 const outDir = join(__dirname, '..', 'apps/web/public/emails');
 
-// Reaviso: mismo episodio, al día siguiente. El índice subió y el titular
-// cuenta qué cambió, no que «empieza» una crisis.
+// Reaviso: mismo episodio, al día siguiente. El indicador subió a banda
+// CRISIS y el titular cuenta qué cambió, no que «empieza» una crisis.
 const followup: CrisisAlertRenderData = {
   ...data,
-  detectedAtLabel: '19 may · 2:05 p.m. AST',
-  triggerDayLabel: '19 may',
+  detectedAtLabel: '28 nov · 2:15 p.m. AST',
+  triggerDayLabel: '28 nov',
   band: 'CRISIS',
-  metrics: { crisisRiskScore: 0.612, crisisRiskScore24hAgo: 0.557, crisisSeverity: 0.702, volumeVsAvg7Pct: 164 },
-  volume: { totalMentions: 158, negativeCount: 71, negativeShare: 71 / 158, prevDayTotal: 187, prevDayNegative: 66 },
+  metrics: { crisisRiskScore: 0.61, crisisRiskScore24hAgo: 0.41, crisisSeverity: 0.92, volumeVsAvg7Pct: 71 },
+  volume: { totalMentions: 64, negativeCount: 38, negativeShare: 38 / 64, prevDayTotal: 118, prevDayNegative: 61 },
   editorial: {
     ...data.editorial,
-    headline: 'La queja por los permisos sigue creciendo y ya la recoge la Legislatura',
-    lede: 'El episodio abierto ayer no cede: hoy suma 158 menciones antes de las 2 de la tarde y la proporción negativa subió de 35% a 45%.',
+    headline: 'Los reclamos de la marcha siguen en la conversación un día después',
+    lede: 'El episodio abierto ayer no cede: medios y cuentas de mucho alcance siguen publicando sobre los reclamos de justicia salarial, retiro digno y servicios esenciales.',
+    closing: 'El indicador lleva dos días seguidos sobre el umbral.',
   },
-  scoreTrend: [...(data.scoreTrend ?? []).slice(1), { label: '19 may', score: 61 }],
+  scoreTrend: [...(data.scoreTrend ?? []).slice(1), { label: '28 nov', score: 61 }],
   episode: {
     alertNumber: 2,
-    openedAtLabel: '18 may, 1:42 p.m.',
+    openedAtLabel: '27 nov, 2:10 p.m.',
     daysOpen: 2,
-    previousAtLabel: '18 may, 1:42 p.m.',
-    previous: { dayLabel: '18 may', score: data.metrics.crisisRiskScore, totalMentions: data.volume.totalMentions, negativeCount: data.volume.negativeCount },
-    current: { dayLabel: '19 may', score: 0.612, totalMentions: 158, negativeCount: 71 },
-    peak: { score: 0.612, dayLabel: '19 may' },
+    previousAtLabel: '27 nov, 2:10 p.m.',
+    previous: { dayLabel: '27 nov', score: data.metrics.crisisRiskScore, totalMentions: data.volume.totalMentions, negativeCount: data.volume.negativeCount },
+    current: { dayLabel: '28 nov', score: 0.61, totalMentions: 64, negativeCount: 38 },
+    peak: { score: 0.61, dayLabel: '28 nov' },
   },
 };
 
-// Cierre: el 21 terminó bajo el umbral; sale el 22 a las 8 de la mañana.
+// Cierre: el 30 terminó bajo el umbral; sale el 1 de diciembre a las 8 de la mañana.
 const close: CrisisCloseRenderData = {
   agencyName: data.agencyName,
   agencyShortName: data.agencyShortName,
-  closedAtLabel: '22 may · 8:05 a.m. AST',
-  openedAtLabel: '18 may, 1:42 p.m.',
-  daysOpen: 4,
-  alertsSent: 4,
-  closedDay: { dayLabel: '21 may', score: 0.28, severity: 0.41, totalMentions: 74, negativeCount: 17 },
-  peak: { score: 0.64, dayLabel: '19 may' },
+  closedAtLabel: '1 dic · 8:05 a.m. AST',
+  openedAtLabel: '27 nov, 2:10 p.m.',
+  daysOpen: 3,
+  alertsSent: 3,
+  closedDay: { dayLabel: '30 nov', score: 0.22, severity: 0.38, totalMentions: 56, negativeCount: 9 },
+  peak: { score: 0.61, dayLabel: '28 nov' },
   threshold: 0.4,
   severityMin: 0.5,
   firstHeadline: data.editorial.headline,
-  scoreTrend: [...(data.scoreTrend ?? []).slice(3), { label: '19 may', score: 64 }, { label: '20 may', score: 47 }, { label: '21 may', score: 28 }],
+  scoreTrend: [...(data.scoreTrend ?? []).slice(3), { label: '28 nov', score: 61 }, { label: '29 nov', score: 47 }, { label: '30 nov', score: 22 }],
   dashboardUrl: data.dashboardUrl,
 };
 
@@ -201,7 +219,7 @@ const close: CrisisCloseRenderData = {
 // el correo sale a la mañana siguiente, con la nota que lo explica.
 const closedDay: CrisisAlertRenderData = {
   ...data,
-  detectedAtLabel: '19 may · 8:05 a.m. AST',
+  detectedAtLabel: '28 nov · 8:05 a.m. AST',
   triggerDayClosed: true,
 };
 

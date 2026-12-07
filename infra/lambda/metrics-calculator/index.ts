@@ -38,11 +38,14 @@ import {
   isArticlePageType,
   isExpiringImageUrl,
   isGenericImageUrl,
+  isKnownSourceKey,
   loadAgencyCoverage,
   mirrorImage,
   renderCrisisAlertHtml,
   renderCrisisCloseHtml,
   renderSimpleAlertHtml,
+  sourceKey,
+  sourceLabel,
   validateImageUrl,
   type CrisisAlertRenderData,
   type CrisisCloseRenderData,
@@ -65,7 +68,7 @@ const DB_SECRET_ARN = process.env.DB_SECRET_ARN!;
 const BEDROCK_MODEL_ID = process.env.BEDROCK_MODEL_ID ?? 'us.anthropic.claude-opus-4-6-v1';
 const BEDROCK_FALLBACK_MODEL_ID = process.env.BEDROCK_FALLBACK_MODEL_ID ?? 'us.anthropic.claude-sonnet-4-6';
 const SES_FROM_EMAIL = process.env.SES_FROM_EMAIL ?? 'agutierrez@populicom.com';
-const SES_FROM_NAME = process.env.SES_FROM_NAME ?? 'ECO Radar';
+const SES_FROM_NAME = process.env.SES_FROM_NAME ?? 'Radar by Citizen Echo';
 const DASHBOARD_BASE_URL = process.env.DASHBOARD_BASE_URL ?? 'https://citizenecho.com';
 
 /**
@@ -1128,12 +1131,14 @@ interface MetricRuleConfig {
   cooldownHours?: number;
 }
 
+// Nombres en español, los del correo «Primera plana» (dic 2026): van en el
+// asunto, en el titular («El indicador de crisis llegó a 47%…») y en los datos.
 const METRIC_LABELS: Record<string, string> = {
-  crisis: 'Crisis Score',
-  bhi: 'Brand Health Index',
-  polarization: 'Índice de Polarización',
-  engagement_velocity: 'Velocidad de Engagement',
-  volume_anomaly: 'Pico inusual de volumen',
+  crisis: 'Indicador de crisis',
+  bhi: 'Salud de marca',
+  polarization: 'Polarización',
+  engagement_velocity: 'Velocidad de interacción',
+  volume_anomaly: 'Anomalía de volumen',
 };
 
 /** Las métricas cuyo valor es un nivel interno (0 = usual) y necesitan la
@@ -1264,6 +1269,8 @@ async function evaluateMetricThresholdAlerts(
       detectedAtLabel: formatShortTimestamp(new Date(), REPORT_TIMEZONE),
       variant: 'metric',
       leadHtml: `La métrica <strong>${escHtml(label)}</strong> alcanzó <strong>${escHtml(valStr)}</strong> en la evaluación diaria del ${escHtml(formatShortDay(today))}, cruzando el umbral configurado (${cmp} ${escHtml(thrStr)}).`,
+      // Los datos del cruce: con ellos el correo arma su titular con la cifra.
+      metric: { key: cfg.metric, label, valueLabel: valStr, thresholdLabel: thrStr, comparator: cfg.comparator === 'lte' ? 'lte' : 'gte' },
       gauge: metricGauge(cfg.metric, value, cfg.threshold, `${label} · umbral ${cmp} ${thrStr}`, valStr, thrStr),
       facts: [
         { label: 'Métrica', value: label },
@@ -1710,13 +1717,21 @@ async function fireCrisisAlert(
     },
     topNegativeTopics: editorialInputs.topNegativeTopics,
     topNegativeMunicipalities: editorialInputs.topNegativeMunicipalities,
-    highlightedMentions: top6.map((r: SampleRow, i) => ({
-      sourceLabel: r.source ?? r.page_type ?? 'Fuente desconocida',
-      snippet: truncate(r.snippet ?? r.title ?? '', 240),
-      url: r.url ?? null,
-      publishedAtLabel: formatShortTimestamp(r.published_at, REPORT_TIMEZONE),
-      imageUrl: ogImages[i] ?? null,
-    })),
+    highlightedMentions: top6.map((r: SampleRow, i) => {
+      const network = sourceKey(r.page_type);
+      const interactions = Math.round(Number(r.engagement) || 0);
+      return {
+        sourceLabel: r.source ?? r.page_type ?? 'Fuente desconocida',
+        // Red o tipo de fuente (Facebook, Noticias…), solo si se reconoce.
+        networkLabel: isKnownSourceKey(network) ? sourceLabel(network) : null,
+        snippet: truncate(r.snippet ?? r.title ?? '', 240),
+        url: r.url ?? null,
+        publishedAtLabel: formatShortTimestamp(r.published_at, REPORT_TIMEZONE),
+        // Likes + comentarios + compartidos de la mención; sin interacciones, no se muestra.
+        engagementLabel: interactions > 0 ? `${interactions.toLocaleString('es-PR')} ${interactions === 1 ? 'interacción' : 'interacciones'}` : null,
+        imageUrl: ogImages[i] ?? null,
+      };
+    }),
     scoreTrend,
     // Umbral de la banda ALERTA en escala pública (el de la línea del gráfico).
     scoreThreshold: 40,

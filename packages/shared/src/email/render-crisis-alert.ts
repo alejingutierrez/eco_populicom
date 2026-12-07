@@ -1,36 +1,61 @@
 /**
- * Template HTML del correo editorial de alerta de crisis (cromo
- * «Instrumento» desde sep 2026, camino A del rediseño de correos).
+ * Template HTML del correo editorial de alerta de crisis.
  *
- * Es el único correo donde el estado manda sobre el cromo: la BANDA
- * (CRISIS / ALERTA / ELEVADO) decide el color de la etiqueta y del filete
- * superior, porque aquí el color ES el dato. Orden:
+ * Cromo «Primera plana» (dic 2026): el titular del editorial va primero y
+ * grande; las cifras, en una franja bajo la bajada. Es el único correo donde
+ * el estado manda sobre el cromo: la BANDA (CRISIS / ALERTA / ELEVADO) decide
+ * la etiqueta de la franja de edición y su color, porque aquí el color ES el
+ * dato. Orden:
  *
- *   encabezado (titular + lede) → lecturas (crisis, severidad, velocidad) →
- *   volumen del día → foto opcional → evolución del score (tablas HTML) →
- *   qué lo está empujando + cuerpo → voces → enlaces y fuentes con
- *   miniaturas opcionales → contexto → acción.
+ *   antetítulo → titular → bajada (el lede) → foto opcional → franja de
+ *   cifras (indicador contra el umbral, negativas del día, severidad y
+ *   velocidad) → episodio abierto (solo en un reaviso) → gráfica de 14 días →
+ *   «Qué lo está empujando» → el cuerpo → atención prioritaria (opcional) →
+ *   voces → «Quién lo está diciendo» → contexto → acción.
  *
- * Compatibilidad: inline styles + tablas (Gmail, Outlook, Apple Mail).
+ * Variantes: primer aviso, reaviso (lleva el bloque del episodio), aviso por
+ * un día ya cerrado (lleva la nota que lo explica antes de las cifras) y el
+ * correo de cierre del episodio (`renderCrisisCloseHtml`).
+ *
+ * Compatibilidad: estilos en línea + tablas (Gmail, Outlook, Apple Mail).
  */
 
 import { formatMetric } from '../format/metrics-display';
 import { esc, fmtInt } from './chrome';
 import { daysLabelEs } from '../crisis/episode';
 import {
-  INSTRUMENT as T,
-  FONT_MONO,
-  FONT_SANS,
-  actionRow,
-  columnChart,
-  compareTable,
-  heroImage,
-  instrumentDocument,
-  mentionRow,
-  readoutRow,
-  sectionLabel,
-  sectionRow,
-} from './instrument';
+  FRONT as F,
+  RADAR_BRAND,
+  frontAttention,
+  frontDeck,
+  frontDocument,
+  frontFigures,
+  frontHeadline,
+  frontKicker,
+  frontNote,
+  frontPhoto,
+  frontProse,
+  frontQuote,
+  frontSectionHead,
+  frontStories,
+  frontStrong,
+  frontTable,
+  type FrontFigure,
+  type FrontState,
+  type FrontStory,
+} from './frontpage';
+import {
+  frontAction,
+  frontAgency,
+  frontFlow,
+  frontInline,
+  frontMentions,
+  frontRuled,
+  frontScoreColumns,
+  frontSplitStory,
+  frontUnquote,
+  type FrontBlock,
+} from './frontpage-kit';
 
 export interface CrisisAlertRenderData {
   agencyName: string;
@@ -47,7 +72,7 @@ export interface CrisisAlertRenderData {
 
   band: 'NORMAL' | 'ELEVADO' | 'ALERTA' | 'CRISIS';
 
-  /** Indicadores del bloque numérico. Se renderizan como tarjetas. */
+  /** Indicadores del bloque numérico: la franja de cifras bajo la bajada. */
   metrics: {
     crisisRiskScore: number;
     crisisRiskScore24hAgo: number | null;
@@ -94,6 +119,10 @@ export interface CrisisAlertRenderData {
     publishedAtLabel: string;
     /** Opcional: og:image scrappeada de la URL. Si falta, se renderiza sin foto. */
     imageUrl?: string | null;
+    /** Opcional: red o tipo de fuente ("Facebook", "Noticias"), si `sourceLabel` es el medio o la cuenta. */
+    networkLabel?: string | null;
+    /** Opcional: interacciones de la mención, ya formateadas ("1,726 interacciones"). */
+    engagementLabel?: string | null;
   }>;
 
   /**
@@ -138,6 +167,13 @@ export interface CrisisAlertRenderData {
    * primer aviso — el correo sale igual que siempre.
    */
   episode?: CrisisEpisodeRenderContext | null;
+
+  /**
+   * «Atención prioritaria sugerida» («Primera plana», dic 2026). HTML en línea.
+   * Opcional: hoy ningún lambda la produce; si llega, se pinta entre filetes
+   * tras el cuerpo. Vacía o ausente, el bloque no se emite.
+   */
+  attention?: string | null;
 
   /** URL a la vista de crisis de la agencia (Overview con el detalle de riesgo abierto). */
   dashboardUrl: string;
@@ -204,10 +240,11 @@ export interface CrisisCloseRenderData {
 
 type Band = CrisisAlertRenderData['band'];
 
-function bandColor(band: Band): string {
-  if (band === 'CRISIS' || band === 'ALERTA') return T.crisis;
-  if (band === 'ELEVADO') return T.warn;
-  return T.ink;
+/** La banda decide el color de la franja de edición: rojo en CRISIS y ALERTA, ámbar en ELEVADO, tinta en NORMAL. */
+function bandState(band: Band): FrontState | null {
+  if (band === 'CRISIS' || band === 'ALERTA') return 'crisis';
+  if (band === 'ELEVADO') return 'warn';
+  return null;
 }
 
 function bandLabelEs(band: Band): string {
@@ -217,98 +254,101 @@ function bandLabelEs(band: Band): string {
   return 'Normal';
 }
 
+/** Etiqueta de la franja de edición según la banda. */
+function bandEdition(band: Band): string {
+  if (band === 'CRISIS') return 'Crisis';
+  if (band === 'ALERTA') return 'Alerta de crisis';
+  if (band === 'ELEVADO') return 'Riesgo elevado';
+  return 'Riesgo de crisis';
+}
+
 function fmtPct(n: number | null | undefined): string {
   if (n == null || Number.isNaN(n)) return '—';
   return `${Math.round(n * 100)}%`;
 }
 
+const stripTags = (s: string) => s.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+const nonEmpty = (x: string | null | undefined): x is string => Boolean(x && stripTags(x));
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+const faded = (s: string) => `<span style="color:${F.muted};white-space:nowrap;">${esc(s)}</span>`;
+
 // ------------------------------------------------------------
 // Secciones
 // ------------------------------------------------------------
 
-function renderReadouts(data: CrisisAlertRenderData, accent: string): string {
-  const m = data.metrics;
-  // Mismas representaciones que el dashboard: el score vía formatMetric; los
-  // subcomponentes 0–1 como %. "Velocidad" = cambio % de volumen a esta hora
-  // vs el promedio de 7 días al mismo corte (la crisisVelocity interna se
-  // leía como "0%" sin pico).
-  const velocity = m.volumeVsAvg7Pct == null
-    ? '—'
-    : `${m.volumeVsAvg7Pct > 0 ? '+' : m.volumeVsAvg7Pct < 0 ? '−' : ''}${Math.abs(m.volumeVsAvg7Pct)}%`;
-  return readoutRow([
-    {
-      label: 'Crisis score',
-      valueHtml: `<span style="color:${accent};font-weight:600;">${esc(formatMetric('crisis', m.crisisRiskScore).value || '—')}</span>`,
-      hintHtml: m.crisisRiskScore24hAgo == null ? 'sin base 24 h' : `hace 24 h: ${esc(fmtPct(m.crisisRiskScore24hAgo))}`,
-    },
-    { label: 'Severidad', valueHtml: esc(fmtPct(m.crisisSeverity)), hintHtml: 'negativas, solas y frente a lo usual' },
-    {
-      label: 'Velocidad',
-      valueHtml: esc(velocity),
-      hintHtml: m.volumeVsAvg7Pct == null ? 'sin historial suficiente' : 'vs promedio 7 días',
-    },
-  ]);
-}
-
-function renderVolumeBand(data: CrisisAlertRenderData): string {
-  const v = data.volume;
-  const prev = v.prevDayTotal != null
-    ? ` · día previo ${fmtInt(v.prevDayTotal)} / ${fmtInt(v.prevDayNegative ?? 0)} neg.`
-    : '';
-  return sectionRow(
-    `<div style="font-family:${FONT_MONO};font-size:12px;line-height:1.5;color:${T.text2};">${fmtInt(v.totalMentions)} menciones · <span style="color:${T.neg};">${fmtInt(v.negativeCount)} negativas (${esc(fmtPct(v.negativeShare))})</span>${esc(prev)}</div>`,
-    { padding: '14px 32px', bg: T.subtle },
-  );
-}
-
-function renderHero(data: CrisisAlertRenderData): string {
-  const img = heroImage(data.heroImageUrl ? { url: data.heroImageUrl, alt: data.editorial.headline, caption: data.heroImageCaption } : null);
-  return img ? sectionRow(img, { padding: '24px 32px 14px 32px' }) : '';
-}
-
 /**
- * Evolución del score: columnas grises; las que cruzan el umbral (que es el
- * de la banda ALERTA) van en rojo siempre —aunque HOY la banda sea normal,
- * ese día sí cruzó— y la de hoy se resalta. Solo se rotulan la primera, la
- * última y las que cruzan, para que 14 fechas quepan a 536 px.
+ * Franja de cifras entre filetes. Mismas representaciones que el dashboard:
+ * el indicador vía formatMetric y los subcomponentes 0–1 como %. «Velocidad»
+ * es el cambio % del volumen a esta hora frente al promedio de 7 días al
+ * mismo corte (la crisisVelocity interna se leía como «0%» sin pico).
  */
-function renderTrend(data: { scoreTrend?: Array<{ label: string; score: number }>; scoreThreshold?: number }): string {
-  const pts = (data.scoreTrend ?? []).slice(-14);
-  if (pts.length < 2) return '';
+function figuresBlock(data: CrisisAlertRenderData): FrontBlock {
+  const m = data.metrics;
+  const v = data.volume;
   const thr = data.scoreThreshold ?? 40;
-  const last = pts.length - 1;
-  const alt = `Crisis score de los últimos ${pts.length} días (umbral ${thr}%): ` +
-    pts.map((p) => `${p.label}: ${p.score}%`).join('; ');
-  const chart = columnChart(
-    pts.map((p, i) => {
-      const over = p.score >= thr;
-      return {
-        label: i === 0 || i === last ? p.label : '',
-        emphasis: i === last,
-        totalLabel: i === last || over ? `${p.score}%` : '',
-        segments: [{ value: p.score, color: over ? T.crisis : T.ref }],
-      };
-    }),
-    { height: 90, barWidth: 22, alt },
-  );
-  return sectionRow(`
-              ${sectionLabel(`Crisis score · últimos ${pts.length} días`)}
-              ${chart}
-              <div style="margin-top:8px;font-family:${FONT_MONO};font-size:11px;line-height:1.5;color:${T.text2};">En rojo, los días en o sobre el umbral de ${thr}%.</div>`);
+  const over = Math.round(m.crisisRiskScore * 100) >= thr;
+  const cells: FrontFigure[] = [
+    {
+      label: 'Indicador de crisis',
+      value: formatMetric('crisis', m.crisisRiskScore).value || '—',
+      // En rojo solo cuando el ESTADO lo pide: el día está en o sobre el umbral.
+      valueColor: over ? F.neg : undefined,
+      hintHtml: esc(over ? `${data.episode ? 'sigue sobre' : 'cruzó'} el umbral, que es ${thr}%` : `bajo el umbral, que es ${thr}%`),
+    },
+    {
+      label: 'Menciones negativas',
+      value: fmtInt(v.negativeCount),
+      hintHtml: esc(v.totalMentions > 0
+        ? `${fmtPct(v.negativeShare)} de ${v.totalMentions === 1 ? 'la única' : `las ${fmtInt(v.totalMentions)}`} del día`
+        : 'sin menciones en el día'),
+    },
+    { label: 'Severidad', value: fmtPct(m.crisisSeverity), hintHtml: 'negativas, solas y frente a lo usual' },
+  ];
+  // Una velocidad de cuatro cifras («+1,240%») no cabe en la cuarta celda del
+  // teléfono: en ese caso va en la nota de abajo.
+  let velocityNote = '';
+  if (m.volumeVsAvg7Pct != null) {
+    const p = m.volumeVsAvg7Pct;
+    const value = `${p > 0 ? '+' : p < 0 ? '−' : ''}${fmtInt(Math.abs(p))}%`;
+    if (value.length <= 5) cells.push({ label: 'Velocidad', value, hintHtml: 'frente al promedio de 7 días' });
+    else velocityNote = `Velocidad: ${frontStrong(value)} frente al promedio de 7 días`;
+  }
+
+  // El día previo, para leer el salto. Las dos lecturas salen del mismo día
+  // (la del indicador «hace 24 h» es la del cierre del día anterior).
+  const prevDay: string[] = [];
+  if (m.crisisRiskScore24hAgo != null) prevDay.push(`indicador en ${frontStrong(fmtPct(m.crisisRiskScore24hAgo))}`);
+  if (v.prevDayTotal != null) {
+    const neg = v.prevDayNegative ?? 0;
+    prevDay.push(`${frontStrong(fmtInt(v.prevDayTotal))} ${plural(v.prevDayTotal, 'mención', 'menciones')}, ${frontStrong(fmtInt(neg))} ${plural(neg, 'negativa', 'negativas')}`);
+  }
+
+  // Aviso por un día ya cerrado: se explica antes que cualquier cifra, para
+  // que nadie lea «40 %» como el estado de este momento.
+  const closedDay = data.triggerDayClosed
+    ? frontProse(`<strong>Este aviso es por el ${esc(data.triggerDayLabel)}, un día ya cerrado.</strong> Ese día terminó sobre el umbral con menciones que llegaron después de medianoche, por eso el correo sale a la mañana siguiente. Las cifras son las del día completo.`, { size: 15 })
+    : '';
+
+  return {
+    html: `${closedDay}
+              ${closedDay ? '<div style="margin-top:14px;">' : '<div>'}${frontRuled(frontFigures(cells, { size: cells.length > 3 ? 28 : 34 }))}</div>
+              ${frontNote([velocityNote, prevDay.length ? `Día previo: ${prevDay.join(' · ')}` : ''].filter(Boolean).join(' · '), { top: 10 })}`,
+    gap: 22,
+  };
 }
 
-/** "+9 pts" / "−22 pts" / "sin cambio", en mono. `worseWhenUp` pinta de rojo las subidas. */
+/** «↑ 9 puntos» / «↓ 22 puntos» / «sin cambio». Que el indicador o la proporción negativa suban es lo malo. */
 function ptsChange(cur: number, prev: number): string {
   const d = Math.round(cur * 100) - Math.round(prev * 100);
-  if (d === 0) return `<span style="color:${T.text2};">sin cambio</span>`;
-  const color = d > 0 ? T.neg : T.pos;
-  return `<span style="color:${color};">${d > 0 ? '+' : '−'}${Math.abs(d)} pts</span>`;
+  if (d === 0) return faded('sin cambio');
+  return `<span style="font-weight:700;color:${d > 0 ? F.negText : F.posText};white-space:nowrap;">${d > 0 ? '↑' : '↓'} ${Math.abs(d)} ${plural(Math.abs(d), 'punto', 'puntos')}</span>`;
 }
 
+/** «27 más» / «15 menos» / «sin cambio», en gris: el volumen cambia sin que eso sea bueno o malo. */
 function countChange(cur: number, prev: number): string {
   const d = cur - prev;
-  if (d === 0) return `<span style="color:${T.text2};">sin cambio</span>`;
-  return `<span style="color:${T.text2};">${d > 0 ? '+' : '−'}${fmtInt(Math.abs(d))}</span>`;
+  if (d === 0) return faded('sin cambio');
+  return faded(`${fmtInt(Math.abs(d))} ${d > 0 ? 'más' : 'menos'}`);
 }
 
 function negShare(r: CrisisEpisodeReading): number {
@@ -321,94 +361,122 @@ function negShare(r: CrisisEpisodeReading): number {
  * a la hora en que salió), por eso la nota al pie nombra los dos días cuando
  * no coinciden.
  */
-function renderEpisode(data: CrisisAlertRenderData): string {
+function episodeBlock(data: CrisisAlertRenderData): FrontBlock | null {
   const ep = data.episode;
-  if (!ep) return '';
+  if (!ep) return null;
   const { previous: prev, current: cur } = ep;
-  const sameDay = prev.dayLabel === cur.dayLabel;
-  const table = compareTable({
-    headers: ['Desde el aviso anterior', 'Ahora', 'Aviso anterior', 'Cambio'],
-    rows: [
-      { labelHtml: 'Crisis score', cur: esc(fmtPct(cur.score)), prev: esc(fmtPct(prev.score)), changeHtml: ptsChange(cur.score, prev.score), strong: true },
-      { labelHtml: 'Menciones del día', cur: fmtInt(cur.totalMentions), prev: fmtInt(prev.totalMentions), changeHtml: countChange(cur.totalMentions, prev.totalMentions) },
-      { labelHtml: 'Negativas', cur: fmtInt(cur.negativeCount), prev: fmtInt(prev.negativeCount), changeHtml: countChange(cur.negativeCount, prev.negativeCount) },
-      { labelHtml: 'Proporción negativa', cur: esc(fmtPct(negShare(cur))), prev: esc(fmtPct(negShare(prev))), changeHtml: ptsChange(negShare(cur), negShare(prev)) },
-    ],
-  });
+  const now = (s: string) => `<strong style="color:${F.ink};white-space:nowrap;">${esc(s)}</strong>`;
+  const table = frontTable(['Desde el aviso anterior', 'Ahora', 'Aviso anterior', 'Cambio'], [
+    { labelHtml: 'Indicador de crisis', strong: true, cells: [now(fmtPct(cur.score)), faded(fmtPct(prev.score)), ptsChange(cur.score, prev.score)] },
+    { labelHtml: 'Menciones del día', cells: [now(fmtInt(cur.totalMentions)), faded(fmtInt(prev.totalMentions)), countChange(cur.totalMentions, prev.totalMentions)] },
+    { labelHtml: 'Negativas', cells: [now(fmtInt(cur.negativeCount)), faded(fmtInt(prev.negativeCount)), countChange(cur.negativeCount, prev.negativeCount)] },
+    { labelHtml: 'Proporción negativa', cells: [now(fmtPct(negShare(cur))), faded(fmtPct(negShare(prev))), ptsChange(negShare(cur), negShare(prev))] },
+  ], { firstWidth: '40%' });
   const peakIsNow = Math.round(ep.peak.score * 100) <= Math.round(cur.score * 100);
   const peak = peakIsNow
     ? 'Esta es la lectura más alta del episodio.'
     : `La lectura más alta del episodio fue ${fmtPct(ep.peak.score)} (${ep.peak.dayLabel}).`;
-  const days = sameDay
+  const days = prev.dayLabel === cur.dayLabel
     ? `Las dos lecturas son del ${cur.dayLabel}, cada una a la hora de su aviso.`
     : `Cada lectura es la del día de su aviso: ${prev.dayLabel} y ${cur.dayLabel} (día en curso).`;
-  return sectionRow(`
-              ${sectionLabel(`Episodio abierto · aviso n.º ${ep.alertNumber}`)}
-              <p style="margin:0 0 14px 0;font-size:14px;line-height:1.55;color:${T.ink};">Abierto desde el <strong style="font-weight:600;">${esc(ep.openedAtLabel)}</strong> (${esc(daysLabelEs(ep.daysOpen))}). El aviso anterior salió el ${esc(ep.previousAtLabel.replace(/\.$/, ''))}.</p>
-              ${table}
-              <div style="margin-top:10px;font-family:${FONT_MONO};font-size:11px;line-height:1.5;color:${T.text2};">${esc(peak)} ${esc(days)}</div>`);
+  return {
+    html: `${frontSectionHead(`Episodio abierto · aviso n.º ${ep.alertNumber}`)}
+              ${frontProse(`Abierto desde el <strong>${esc(ep.openedAtLabel)}</strong> (${esc(daysLabelEs(ep.daysOpen))}). El aviso anterior salió el ${esc(ep.previousAtLabel.replace(/\.$/, ''))}.`, { top: 12, size: 16 })}
+              <div style="margin-top:14px;">${table}</div>
+              ${frontNote(esc(`${peak} ${days}`), { top: 10 })}`,
+    gap: 26,
+  };
 }
 
-function renderDrivers(data: CrisisAlertRenderData): string {
-  const drivers = data.editorial.drivers.slice(0, 3);
-  const list = drivers.length
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-                ${drivers.map((d, i) => `<tr>
-                  <td valign="top" width="24" style="width:24px;padding:6px 0;font-family:${FONT_MONO};font-size:14px;line-height:1.5;color:${T.text3};">${i + 1}</td>
-                  <td valign="top" style="padding:6px 0;font-size:14px;line-height:1.5;color:${T.ink};"><strong style="font-weight:600;">${esc(d.label)}.</strong> ${esc(d.description)}</td>
-                </tr>`).join('')}
-              </table>`
-    : '';
-  const paragraphs = data.editorial.bodyParagraphsHtml
-    .filter((p) => p && p.trim().length > 0)
-    .slice(0, 4)
-    .map((p) => `<p style="margin:14px 0 0 0;font-size:15px;line-height:1.6;color:${T.ink2};">${p}</p>`)
-    .join('');
-  if (!list && !paragraphs) return '';
-  return sectionRow(`
-              ${sectionLabel('01 · Qué lo está empujando')}
-              ${list}
-              ${paragraphs}`);
+/**
+ * Evolución del indicador: columnas grises y, en rojo, las de los días en o
+ * sobre el umbral (que es el de la banda ALERTA) —aunque HOY la banda sea
+ * normal, ese día sí cruzó—. Con menos de 2 puntos el bloque se oculta.
+ */
+function trendBlock(data: { scoreTrend?: Array<{ label: string; score: number }>; scoreThreshold?: number }): FrontBlock | null {
+  const pts = (data.scoreTrend ?? []).slice(-14);
+  if (pts.length < 2) return null;
+  const thr = data.scoreThreshold ?? 40;
+  const alt = `Indicador de crisis de los últimos ${pts.length} días (umbral ${thr}%): ` + pts.map((p) => `${p.label}: ${p.score}%`).join('; ');
+  return {
+    html: `${frontSectionHead(`Indicador de crisis · últimos ${pts.length} días`, { aside: `umbral ${thr}%` })}
+              <div style="margin-top:14px;">${frontScoreColumns(pts, { threshold: thr, alt })}</div>
+              ${frontNote(esc(`En rojo, los días en o sobre el umbral de ${thr}%.`), { top: 8 })}`,
+    gap: 26,
+  };
 }
 
-function renderVoices(data: CrisisAlertRenderData): string {
-  const voices = (data.editorial.representativeVoices ?? []).slice(0, 3);
-  if (!voices.length) return '';
+/** «Qué lo está empujando»: los motivos, cada uno con su titular. Sin titular, en lista. */
+function driversBlock(data: CrisisAlertRenderData): FrontBlock | null {
+  const stories: FrontStory[] = (data.editorial.drivers ?? []).slice(0, 3).map((d) => {
+    const label = (d.label ?? '').trim().replace(/[.:]\s*$/, '');
+    if (label) return { title: label, bodyHtml: esc((d.description ?? '').trim()) };
+    // Sin rótulo: el titular puede venir entre <strong> al inicio del texto.
+    const p = frontSplitStory(frontInline(d.description));
+    return { title: p.title, bodyHtml: p.body };
+  }).filter((s) => s.title || s.bodyHtml);
+  if (!stories.length) return null;
+  return {
+    html: `${frontSectionHead('Qué lo está empujando')}
+              ${frontStories(stories, { columns: 1 })}`,
+    gap: 26,
+    tail: 14,
+  };
+}
+
+/** El cuerpo del editorial: qué pasó, qué se está diciendo y hacia dónde va. */
+function bodyBlock(data: CrisisAlertRenderData, afterDrivers: boolean): FrontBlock | null {
+  const paragraphs = (data.editorial.bodyParagraphsHtml ?? []).filter(nonEmpty).slice(0, 4);
+  if (!paragraphs.length) return null;
+  const prose = paragraphs.map((p, i) => frontProse(frontInline(p), { top: i === 0 ? 0 : 12 })).join('\n              ');
+  // Tras los motivos, un filete fino separa las notas cortas del texto corrido.
+  return {
+    html: afterDrivers
+      ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="border-top:1px solid ${F.line};padding-top:16px;">
+              ${prose}
+              </td></tr></table>`
+      : prose,
+    gap: afterDrivers ? 14 : 24,
+  };
+}
+
+/** Voces representativas: cada una como cita, con su atribución. */
+function voicesBlock(data: CrisisAlertRenderData, rule: 'thin' | 'none'): FrontBlock | null {
+  const voices = (data.editorial.representativeVoices ?? []).filter((v) => v && nonEmpty(v.quote)).slice(0, 3);
+  if (!voices.length) return null;
   const rows = voices.map((v, i) => {
-    const b = i === voices.length - 1 ? '' : `border-bottom:1px solid ${T.line};`;
-    return `<tr><td style="padding:12px 0;${b}">
-                  <div style="font-size:15px;line-height:1.5;color:${T.ink};">«${esc(v.quote)}»</div>
-                  <div style="margin-top:6px;font-family:${FONT_MONO};font-size:12px;color:${T.text2};">${esc(v.attribution)}</div>
+    return `<tr><td style="padding:14px 0;${i < voices.length - 1 ? `border-bottom:1px solid ${F.line};` : ''}">
+                  ${frontQuote({ textHtml: `«${esc(frontUnquote(v.quote))}»`, sourceHtml: esc((v.attribution ?? '').trim()) })}
                 </td></tr>`;
-  }).join('');
-  return sectionRow(`
-              ${sectionLabel('02 · Voces representativas')}
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}</table>`);
+  }).join('\n                ');
+  return {
+    html: `${frontSectionHead('Voces representativas', { rule })}
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                ${rows}
+              </table>`,
+    gap: 28,
+    tail: 14,
+  };
 }
 
-function renderSources(data: CrisisAlertRenderData): string {
-  const items = data.highlightedMentions.slice(0, 6);
-  const body = items.length
-    ? items.map((m, i) => mentionRow({
-        meta: `${m.sourceLabel} · ${m.publishedAtLabel}`,
-        text: m.snippet,
-        url: m.url,
-        imageUrl: m.imageUrl,
-        last: i === items.length - 1,
-      })).join('')
-    : `<div style="font-size:13px;color:${T.text2};">Sin menciones negativas representativas en el periodo.</div>`;
-  return sectionRow(`
-              ${sectionLabel('03 · Enlaces y fuentes')}
-              ${body}`);
-}
-
-function renderContext(data: CrisisAlertRenderData): string {
-  const closing = (data.editorial.closing ?? '').trim();
-  if (!closing) return '';
-  return sectionRow(`
-              ${sectionLabel('Contexto')}
-              <p style="margin:0;font-size:14px;line-height:1.55;color:${T.ink2};">${esc(closing)}</p>`,
-    { padding: '20px 32px', bg: T.subtle });
+/** «Quién lo está diciendo»: las menciones más relevantes, con su enlace. Sin menciones, no hay bloque. */
+function sourcesBlock(data: CrisisAlertRenderData, rule: 'thin' | 'none'): FrontBlock | null {
+  const items = (data.highlightedMentions ?? []).slice(0, 6);
+  if (!items.length) return null;
+  return {
+    html: `${frontSectionHead('Quién lo está diciendo', { rule, aside: 'enlaces y fuentes' })}
+              ${frontMentions(items.map((m) => ({
+                source: m.sourceLabel,
+                // La red solo si añade algo al nombre de la fuente («Facebook · Facebook» sobra).
+                meta: [m.networkLabel && !m.sourceLabel.toLowerCase().includes(m.networkLabel.trim().toLowerCase()) ? m.networkLabel : null, m.publishedAtLabel],
+                aside: m.engagementLabel,
+                text: m.snippet,
+                url: m.url,
+                imageUrl: m.imageUrl,
+              })))}`,
+    gap: 28,
+    tail: 12,
+  };
 }
 
 // ------------------------------------------------------------
@@ -416,50 +484,49 @@ function renderContext(data: CrisisAlertRenderData): string {
 // ------------------------------------------------------------
 
 export function renderCrisisAlertHtml(data: CrisisAlertRenderData): string {
-  const accent = bandColor(data.band);
   const scoreStr = formatMetric('crisis', data.metrics.crisisRiskScore).value || '—';
+  const headline = (data.editorial.headline ?? '').trim() || `Riesgo de crisis ${scoreStr}`;
   const lede = (data.editorial.lede ?? '').trim();
+  const hasAttention = nonEmpty(data.attention);
+  const closing = (data.editorial.closing ?? '').trim();
 
-  // Aviso por un día ya cerrado: se explica arriba, antes que cualquier cifra,
-  // para que nadie lea «40 %» como el estado de este momento.
-  const closedDayNote = data.triggerDayClosed
-    ? sectionRow(
-        `<div style="font-size:13px;line-height:1.5;color:${T.ink2};"><strong style="font-weight:600;color:${T.ink};">Este aviso es por el ${esc(data.triggerDayLabel)}, un día ya cerrado.</strong> Ese día terminó sobre el umbral con menciones que llegaron después de medianoche, por eso el correo sale a la mañana siguiente. Las cifras son las del día completo.</div>`,
-        { padding: '14px 32px', bg: T.subtle },
-      )
-    : '';
+  const kicker = [
+    data.episode ? `Detección de crisis · reaviso n.º ${data.episode.alertNumber}` : 'Detección de crisis',
+    `${data.triggerDayLabel}${data.triggerDayClosed ? ' (día cerrado)' : ''}`,
+  ].join(' · ');
 
-  const contentRows = [
-    closedDayNote,
-    renderReadouts(data, accent),
-    renderVolumeBand(data),
-    renderEpisode(data),
-    renderHero(data),
-    renderTrend(data),
-    renderDrivers(data),
-    renderVoices(data),
-    renderSources(data),
-    renderContext(data),
-    actionRow(data.dashboardUrl, 'Abrir la vista de crisis'),
-  ].filter(Boolean).join('\n');
-
-  return instrumentDocument({
-    title: `${bandLabelEs(data.band)} · ${data.agencyShortName} · ${data.triggerDayLabel}`,
-    preheader: `${bandLabelEs(data.band)} · riesgo de crisis ${scoreStr} · ${fmtInt(data.volume.totalMentions)} menciones, ${fmtPct(data.volume.negativeShare)} negativas · ${data.editorial.headline}`,
-    kind: 'crisis',
-    tagText: `${bandLabelEs(data.band).toUpperCase()} · ${scoreStr}`,
-    // CRISIS en sólido; ALERTA y ELEVADO en contorno (menos peso, mismo dato).
-    tagState: { variant: data.band === 'CRISIS' ? 'solid' : 'outline', color: accent },
-    heading: {
-      kicker: data.episode
-        ? `${data.agencyShortName} · Detección de crisis · Reaviso`
-        : `${data.agencyShortName} · Detección de crisis`,
-      title: data.editorial.headline,
-      meta: data.episode
-        ? `Detectado ${data.detectedAtLabel} · día detonante ${data.triggerDayLabel}${data.triggerDayClosed ? ' (cerrado)' : ''} · episodio abierto hace ${daysLabelEs(data.episode.daysOpen)}`
-        : `Detectado ${data.detectedAtLabel} · día detonante ${data.triggerDayLabel}${data.triggerDayClosed ? ' (cerrado)' : ''}`,
-      extraHtml: lede ? `<p style="margin:14px 0 0 0;font-family:${FONT_SANS};font-size:15px;line-height:1.6;color:${T.ink2};">${esc(lede)}</p>` : '',
+  const drivers = driversBlock(data);
+  const voices = voicesBlock(data, hasAttention ? 'none' : 'thin');
+  const contentRows = frontFlow([
+    {
+      html: `${frontKicker(kicker)}
+              ${frontHeadline(headline)}
+              ${frontDeck(esc(lede))}`,
+      gap: 26,
     },
+    { html: frontPhoto(data.heroImageUrl ? { url: data.heroImageUrl, alt: headline, caption: data.heroImageCaption } : null), gap: 20 },
+    figuresBlock(data),
+    episodeBlock(data),
+    trendBlock(data),
+    drivers,
+    bodyBlock(data, Boolean(drivers)),
+    { html: frontAttention(hasAttention ? data.attention : null), gap: 28 },
+    voices,
+    // Sin filete cuando arriba está el recuadro de atención, que ya cierra con uno.
+    sourcesBlock(data, hasAttention && !voices ? 'none' : 'thin'),
+    { html: frontProse(closing ? esc(closing) : '', { runIn: 'El contexto.' }), gap: 24 },
+    { html: frontAction(data.dashboardUrl, 'Abrir la vista de crisis'), gap: 28 },
+  ]);
+
+  return frontDocument({
+    title: `${RADAR_BRAND.full} · ${bandLabelEs(data.band)} · ${data.agencyShortName} · ${data.triggerDayLabel}`,
+    // El asunto lleva el indicador y el titular; la vista previa sigue con la bajada.
+    preheader: lede || `${bandLabelEs(data.band)} · riesgo de crisis ${scoreStr} · ${fmtInt(data.volume.totalMentions)} menciones, ${fmtPct(data.volume.negativeShare)} negativas`,
+    kind: 'crisis',
+    editionLabel: bandEdition(data.band),
+    state: bandState(data.band),
+    agency: frontAgency(data.agencyName),
+    dateLabel: data.detectedAtLabel,
     contentRows,
   });
 }
@@ -477,7 +544,7 @@ export function crisisCloseReason(data: Pick<CrisisCloseRenderData, 'closedDay' 
   const c = data.closedDay;
   const thr = fmtPct(data.threshold);
   if (c.score == null) {
-    return `El ${c.dayLabel} no hubo conversación suficiente para calcular el índice (${fmtInt(c.totalMentions)} menciones).`;
+    return `El ${c.dayLabel} no hubo conversación suficiente para calcular el índice (${fmtInt(c.totalMentions)} ${plural(c.totalMentions, 'mención', 'menciones')}).`;
   }
   if (Math.round(c.score * 100) < Math.round(data.threshold * 100)) {
     return `El ${c.dayLabel} cerró con el riesgo de crisis en ${fmtPct(c.score)}, bajo el umbral de ${thr}.`;
@@ -496,51 +563,52 @@ export function crisisCloseHeadline(): string {
 export function renderCrisisCloseHtml(data: CrisisCloseRenderData): string {
   const c = data.closedDay;
   const reason = crisisCloseReason(data);
-  const scoreStr = c.score == null ? '—' : fmtPct(c.score);
   const avisos = data.alertsSent === 1 ? '1 aviso' : `${data.alertsSent} avisos`;
   const share = c.totalMentions > 0 ? c.negativeCount / c.totalMentions : 0;
+  const deck = `${reason} Estuvo abierto ${daysLabelEs(data.daysOpen)} y tuvo ${avisos}.`;
 
-  const readouts = readoutRow([
-    { label: `Cierre del ${c.dayLabel}`, valueHtml: esc(scoreStr), hintHtml: `umbral ${esc(fmtPct(data.threshold))}` },
-    { label: 'Lectura más alta', valueHtml: `<span style="color:${T.crisis};font-weight:600;">${esc(fmtPct(data.peak.score))}</span>`, hintHtml: esc(data.peak.dayLabel) },
-    { label: 'Duración', valueHtml: esc(daysLabelEs(data.daysOpen)), hintHtml: esc(avisos) },
-  ]);
-  const volume = sectionRow(
-    `<div style="font-family:${FONT_MONO};font-size:12px;line-height:1.5;color:${T.text2};">${esc(c.dayLabel)} · ${fmtInt(c.totalMentions)} menciones · ${fmtInt(c.negativeCount)} negativas (${esc(fmtPct(share))})</div>`,
-    { padding: '14px 32px', bg: T.subtle },
-  );
-  const about = data.firstHeadline
-    ? sectionRow(`
-              ${sectionLabel('El episodio')}
-              <p style="margin:0;font-size:14px;line-height:1.55;color:${T.ink2};">Se abrió el ${esc(data.openedAtLabel)} con este aviso: «${esc(data.firstHeadline)}».</p>`)
-    : '';
-  const note = sectionRow(`
-              ${sectionLabel('Qué sigue')}
-              <p style="margin:0;font-size:14px;line-height:1.55;color:${T.ink2};">Este es el último correo del episodio. Si el índice vuelve a cruzar el umbral se abre un episodio nuevo y llega un primer aviso.</p>`,
-    { padding: '20px 32px', bg: T.subtle });
+  const cells: FrontFigure[] = [
+    { label: `Cierre del ${c.dayLabel}`, value: c.score == null ? '—' : fmtPct(c.score), hintHtml: esc(`umbral ${fmtPct(data.threshold)}`) },
+    // El rojo es el dato: esa lectura sí estuvo sobre el umbral.
+    { label: 'Lectura más alta', value: fmtPct(data.peak.score), valueColor: F.neg, hintHtml: esc(data.peak.dayLabel) },
+    { label: 'Duración', value: daysLabelEs(data.daysOpen), hintHtml: esc(avisos) },
+  ];
+  const volume = `${esc(c.dayLabel)}: ${frontStrong(fmtInt(c.totalMentions))} ${plural(c.totalMentions, 'mención', 'menciones')}, ${frontStrong(fmtInt(c.negativeCount))} ${plural(c.negativeCount, 'negativa', 'negativas')} (${esc(fmtPct(share))})`;
+  const firstHeadline = (data.firstHeadline ?? '').trim();
 
-  const contentRows = [
-    readouts,
-    volume,
-    about,
-    renderTrend({ scoreTrend: data.scoreTrend, scoreThreshold: Math.round(data.threshold * 100) }),
-    note,
-    actionRow(data.dashboardUrl, 'Abrir la vista de crisis'),
-  ].filter(Boolean).join('\n');
-
-  return instrumentDocument({
-    title: `Episodio cerrado · ${data.agencyShortName} · ${c.dayLabel}`,
-    preheader: `${reason} Estuvo abierto ${daysLabelEs(data.daysOpen)} y tuvo ${avisos}.`,
-    kind: 'crisis',
-    tagText: 'EPISODIO CERRADO',
-    // Contorno grafito: el estado ya no es de alarma, así que no lleva rojo.
-    tagState: { variant: 'outline', color: T.ink },
-    heading: {
-      kicker: `${data.agencyShortName} · Detección de crisis · Cierre`,
-      title: crisisCloseHeadline(),
-      meta: `Cerrado ${data.closedAtLabel} · abierto desde el ${data.openedAtLabel}`,
-      extraHtml: `<p style="margin:14px 0 0 0;font-family:${FONT_SANS};font-size:15px;line-height:1.6;color:${T.ink2};">${esc(reason)} Estuvo abierto ${esc(daysLabelEs(data.daysOpen))} y tuvo ${esc(avisos)}.</p>`,
+  const contentRows = frontFlow([
+    {
+      html: `${frontKicker('Detección de crisis · cierre del episodio')}
+              ${frontHeadline(crisisCloseHeadline())}
+              ${frontDeck(esc(deck))}`,
+      gap: 26,
     },
+    {
+      html: `${frontRuled(frontFigures(cells, { size: 34 }))}
+              ${frontNote(volume, { top: 10 })}`,
+      gap: 22,
+    },
+    {
+      html: frontProse(firstHeadline ? `Se abrió el ${esc(data.openedAtLabel)} con este aviso: «${esc(firstHeadline)}».` : '', { runIn: 'El episodio.' }),
+      gap: 22,
+    },
+    trendBlock({ scoreTrend: data.scoreTrend, scoreThreshold: Math.round(data.threshold * 100) }),
+    {
+      html: frontProse('Este es el último correo del episodio. Si el índice vuelve a cruzar el umbral se abre un episodio nuevo y llega un primer aviso.', { runIn: 'Qué sigue.' }),
+      gap: 24,
+    },
+    { html: frontAction(data.dashboardUrl, 'Abrir la vista de crisis'), gap: 28 },
+  ]);
+
+  return frontDocument({
+    title: `${RADAR_BRAND.full} · Episodio cerrado · ${data.agencyShortName} · ${c.dayLabel}`,
+    preheader: deck,
+    kind: 'crisis',
+    editionLabel: 'Episodio cerrado',
+    // Sin estado: ya no es de alarma, así que la franja va en tinta y no en rojo.
+    state: null,
+    agency: frontAgency(data.agencyName),
+    dateLabel: data.closedAtLabel,
     contentRows,
   });
 }

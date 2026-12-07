@@ -197,9 +197,10 @@ test('enforceHeadline: vuelve al titular del redactor si pasa; si no, al determi
 // ------------------------------------------------------------------ dentro de compose
 
 const FINDINGS = { threads: [], week: { negative: [], neutral: [], positive: [] } };
+// Cuerpo limpio de un correo «Primera plana» (sin cifras; la viñeta abre con su titular).
 const BODY = {
-  paragraph: 'El domingo hubo {{day_total}} menciones. Varios usuarios preguntaron por la panadería.',
-  highlights: ['Un usuario preguntó la dirección.'],
+  paragraph: 'Varios usuarios preguntaron el domingo por la panadería que el DDEC destacó el lunes 26.',
+  highlights: ['<strong>Un usuario preguntó la dirección</strong> El comentario llegó el domingo a la publicación del lunes 26.'],
   insights: { negative: [], neutral: [], positive: [] },
 };
 type Handler = (req: ComposerLlmRequest) => unknown;
@@ -261,13 +262,26 @@ test('compose: redactor y corrector con defecto en el titular → determinista, 
     corrector: () => ({ ...BODY, headline: bad2 }),
   });
   const r = await compose('daily', fixtureInput(), { llm, ...fast });
-  assert.equal(r.final.headline, 'Domingo 1 de noviembre: 64 menciones, 4 negativas y 6 positivas');
+  // Correo editorial: el titular determinista no lleva conteos.
+  assert.equal(r.final.headline, 'Resumen del domingo 1 de noviembre');
   const e = r.composition.safetyNetLog.find((l) => l.action === 'titular_reemplazado');
   assert.ok(e);
   assert.equal(e.text, bad2);
   assert.equal(e.after, r.final.headline);
   assert.equal(e.reasons[0].type, 'titular_superlativo_sin_respaldo');
-  assert.equal(r.subject, '[Diario] DDEC · Domingo 1 de noviembre: 64 menciones, 4 negativas y 6 positivas');
+  assert.equal(r.subject, '[Diario] DDEC · Resumen del domingo 1 de noviembre');
+  assert.deepEqual(r.composition.residualCodeProblems, []);
+});
+
+test('compose (web): el titular determinista de un perfil no editorial conserva sus cifras', async () => {
+  const { llm } = mockLlm({
+    analyst: () => FINDINGS,
+    writer: () => ({ ...BODY, headline: 'El DDEC cerró la semana más tranquila del mes' }),
+    qa: () => ({ defects: [] }),
+    corrector: () => ({ ...BODY, headline: 'El DDEC cerró la semana más tranquila del mes' }),
+  });
+  const r = await compose('overview', fixtureInput(), { llm, ...fast });
+  assert.equal(r.final.headline, 'Del lunes 26 de octubre al domingo 1 de noviembre: 699 menciones, 58 negativas y 139 positivas');
 });
 
 test('compose: un titular limpio no cambia y no hace correr al corrector', async () => {
@@ -279,5 +293,5 @@ test('compose: un titular limpio no cambia y no hace correr al corrector', async
   const r = await compose('daily', fixtureInput(), { llm, ...fast });
   assert.deepEqual(calls.map((c) => c.role), ['analyst', 'writer', 'qa', 'verifier']);
   assert.deepEqual(r.composition.safetyNetLog, []);
-  assert.equal(r.composition.composerVersion, 'composer-1.4.0');
+  assert.equal(r.composition.composerVersion, 'composer-2.0.0');
 });

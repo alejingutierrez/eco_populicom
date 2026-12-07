@@ -111,7 +111,8 @@ describe('en el motor', () => {
         return { defects: [] };
       },
     };
-    return compose('daily', fixtureInput(), { llm, dryRun: true, ...fast }).then((r) => ({ r, calls }));
+    // Perfil de la web: en los correos (editoriales desde el motor 2.0.0) la prosa no lleva variaciones.
+    return compose('overview', fixtureInput(), { llm, dryRun: true, ...fast }).then((r) => ({ r, calls }));
   }
 
   test('la contradicción va al corrector; si la arregla, sale sin signo', async () => {
@@ -119,7 +120,7 @@ describe('en el motor', () => {
     const good = draft(`El volumen de la semana ${agree} {{${deltaId}}}. Varios usuarios preguntaron por la panadería.`);
     const { r, calls } = await run(bad, good);
     expect(r.composition.qa.code.map((d) => d.type)).toContain('direccion_contradice_cifra');
-    expect(calls.at(-2)!.role).toBe('corrector');
+    expect(calls.at(-1)!.role).toBe('corrector'); // el overview no lleva verificador final
     expect(r.final.paragraph).toBe(`El volumen de la semana ${agree} ${Math.abs(value)} %. Varios usuarios preguntaron por la panadería.`);
     expect(r.composition.residualCodeProblems).toEqual([]);
   });

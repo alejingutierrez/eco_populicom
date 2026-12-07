@@ -181,7 +181,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
       templateKey: normalizeTemplateKey(body.templateKey ?? 'daily-sentiment-summary'),
       recipients: body.recipients ?? [],
       fromEmail: body.fromEmail ?? 'agutierrez@populicom.com',
-      fromName: body.fromName ?? 'ECO Radar',
+      fromName: body.fromName ?? 'Radar by Citizen Echo',
       weeklyEnabled: body.weeklyEnabled ?? true,
       weeklySendDow: body.weeklySendDow ?? 5,
       weeklySendHourLocal: body.weeklySendHourLocal ?? 15,

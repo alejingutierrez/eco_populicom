@@ -298,7 +298,7 @@ function ConfigForm({
     templateKey: 'daily-sentiment-summary',
     recipients: [],
     fromEmail: 'agutierrez@populicom.com',
-    fromName: 'ECO Radar',
+    fromName: 'Radar by Citizen Echo',
     weeklyEnabled: true,
     weeklySendDow: 5,
     weeklySendHourLocal: 15,

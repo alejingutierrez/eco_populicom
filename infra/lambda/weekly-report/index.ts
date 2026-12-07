@@ -112,8 +112,10 @@ import {
   draftToDailyText,
   evaluateStoredComposition,
   isSendableComposition,
+  toEditorialText,
   type DailyComposerInputResult,
   type DeliveryRecord,
+  type EditorialBlocks,
   type StoredEvaluation,
 } from './daily-composer';
 import { compositionStatus, loadStoredComposition, saveComposition, type StoredComposition } from './compositions-store';
@@ -143,6 +145,15 @@ const DB_SECRET_ARN = process.env.DB_SECRET_ARN!;
 const BEDROCK_MODEL_ID = process.env.BEDROCK_MODEL_ID ?? 'us.anthropic.claude-opus-4-6-v1';
 const BEDROCK_FALLBACK_MODEL_ID = process.env.BEDROCK_FALLBACK_MODEL_ID ?? 'us.anthropic.claude-sonnet-4-6';
 const DASHBOARD_BASE_URL = process.env.DASHBOARD_BASE_URL ?? 'https://citizenecho.com';
+
+/**
+ * Nombre del remitente de los correos de reporte (dic 2026, «Primera plana»):
+ * «Radar by Citizen Echo». Es el nombre que se usa cuando la fila de
+ * `report_configs` no trae `from_name`; el mismo texto va literal en el
+ * DEFAULT de la tabla, en el seed y en el self-heal que migra «ECO Radar»
+ * (ver `ensureReportsSchema`).
+ */
+const DEFAULT_FROM_NAME = 'Radar by Citizen Echo';
 
 /** template_key con el que el SEMANAL se registra en report_send_log. El
  *  diario usa el template_key de la config ('daily-sentiment-summary'). */
@@ -411,7 +422,7 @@ async function runForAgencyBySlug(client: any, event: InvokePayload, clock: RunC
     ?? (a.recipients as string[] | null)
     ?? [];
   const fromEmail = a.from_email ?? 'agutierrez@populicom.com';
-  const fromName = a.from_name ?? 'ECO Radar';
+  const fromName = a.from_name ?? DEFAULT_FROM_NAME;
   const templateKey = a.template_key ?? 'daily-sentiment-summary';
   const trigger = event.trigger ?? 'manual';
 
@@ -925,6 +936,8 @@ interface DailyText {
   paragraph: string;
   highlights: string[];
   insights: { negative: string[]; neutral: string[]; positive: string[] };
+  /** Primera plana: bajada, contexto, atención, asuntos y días pico. Solo el texto del motor los trae. */
+  editorial?: EditorialBlocks | null;
 }
 
 /**
@@ -1089,6 +1102,13 @@ async function buildDailyEmailWithComposer(
       sustainedLevel: fresh?.interpretation.sustainedLevel ?? null,
       openIssues: fresh?.interpretation.openIssues ?? null,
     };
+    // Primera plana: bajada, contexto, atención, el texto de cada asunto
+    // (alineado con la tabla de asuntos que se envía) y los días pico.
+    const editorial = toEditorialText(text.editorial, composition?.facts, interpretation.openIssues);
+    if (editorial) {
+      interpretation.editorial = editorial;
+      delivery.editorial = editorial;
+    }
     if (fresh?.interpretation.errors.length) delivery.interpretationErrors = fresh.interpretation.errors;
   }
 
@@ -1459,6 +1479,8 @@ interface WeeklyComposerText {
   highlights: string[];
   comparison: string[];
   insights: { negative: string[]; neutral: string[]; positive: string[] };
+  /** Primera plana: bajada, contexto, atención, asuntos y días pico. */
+  editorial?: EditorialBlocks | null;
 }
 
 /**
@@ -1603,6 +1625,13 @@ async function buildWeeklyEmailWithComposer(
       sustainedLevel: fresh?.interpretation.sustainedLevel ?? null,
       openIssues: fresh?.interpretation.openIssues ?? null,
     };
+    // Primera plana: bajada, contexto, atención, el texto de cada asunto
+    // (alineado con la tabla de asuntos que se envía) y los días pico.
+    const editorial = toEditorialText(composerText.editorial, composition?.facts, interpretation.openIssues);
+    if (editorial) {
+      interpretation.editorial = editorial;
+      delivery.editorial = editorial;
+    }
     if (fresh?.interpretation.errors.length) delivery.interpretationErrors = fresh.interpretation.errors;
     renderData = {
       ...B,
@@ -1758,7 +1787,7 @@ async function dispatchPendingAppointments(client: any): Promise<RunResult[]> {
       agencyName: ap.agency_name,
       recipients,
       fromEmail: cfg.rows[0]?.from_email ?? 'agutierrez@populicom.com',
-      fromName: cfg.rows[0]?.from_name ?? 'ECO Radar',
+      fromName: cfg.rows[0]?.from_name ?? DEFAULT_FROM_NAME,
       templateKey: APPOINTMENT_TEMPLATE_KEY,
       trigger: 'scheduled',
       triggeredBy: null,
@@ -1986,7 +2015,7 @@ async function ensureReportsSchema(client: any): Promise<void> {
       template_key VARCHAR(64) NOT NULL DEFAULT 'daily-sentiment-summary',
       recipients JSONB NOT NULL DEFAULT '[]'::jsonb,
       from_email VARCHAR(255) NOT NULL DEFAULT 'agutierrez@populicom.com',
-      from_name VARCHAR(255) NOT NULL DEFAULT 'ECO Radar',
+      from_name VARCHAR(255) NOT NULL DEFAULT 'Radar by Citizen Echo',
       weekly_enabled BOOLEAN NOT NULL DEFAULT true,
       weekly_send_dow INTEGER NOT NULL DEFAULT 5,
       weekly_send_hour_local INTEGER NOT NULL DEFAULT 15,
@@ -2086,7 +2115,7 @@ async function ensureReportsSchema(client: any): Promise<void> {
            'America/Puerto_Rico',
            CASE WHEN slug = 'ddecpr' THEN $1::jsonb ELSE '[]'::jsonb END,
            'agutierrez@populicom.com',
-           'ECO Radar'
+           'Radar by Citizen Echo'
     FROM agencies
     WHERE is_active = true
     ON CONFLICT (agency_id) DO UPDATE SET
@@ -2116,11 +2145,21 @@ async function ensureReportsSchema(client: any): Promise<void> {
   `);
 
   // Self-heal from_name: migra filas con el branding viejo "Populicom Radar"
-  // a "ECO Radar" sin tocar valores custom que la UI haya guardado.
+  // al nombre vigente sin tocar valores custom que la UI haya guardado.
   await client.query(`
     UPDATE report_configs
-       SET from_name = 'ECO Radar', updated_at = NOW()
+       SET from_name = 'Radar by Citizen Echo', updated_at = NOW()
      WHERE from_name = 'Populicom Radar';
+  `);
+
+  // Self-heal from_name (dic 2026, «Primera plana»): el remitente pasa de
+  // «ECO Radar» a «Radar by Citizen Echo». Idempotente (tras la primera corrida
+  // ninguna fila cumple el WHERE) y no toca `updated_by`: el seed de arriba
+  // sigue viendo como «sin editar» las filas que nadie tocó desde la UI.
+  await client.query(`
+    UPDATE report_configs
+       SET from_name = 'Radar by Citizen Echo', updated_at = NOW()
+     WHERE from_name = 'ECO Radar';
   `);
 
   // Self-heal recipients de DDEC: añade lquinones y grosado si faltan, sin

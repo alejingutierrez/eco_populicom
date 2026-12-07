@@ -14,9 +14,9 @@
  * (`applyVerifierFindings`). Quitar es seguro; reescribir abriría otra vuelta
  * de errores sin revisar.
  */
-import { listDraftUnits, mapDraft, stripTags } from './lint';
+import { isEditorialDraft, listDraftUnits, mapDraft, stripTags } from './lint';
 import { factsBlock, type FactPackage } from './facts';
-import { splitSentences, type SafetyNetLogEntry } from './safety-net';
+import { pruneSentences, splitLead, type SafetyNetLogEntry } from './safety-net';
 import { samplesBlock } from './samples';
 import type { AnnotatedSampleSet, Draft, Fact } from './types';
 
@@ -73,17 +73,32 @@ TAREA: revisa cada bloque, oración por oración, contra los HECHOS y las MENCIO
 7. cuantificador — «la mayor parte», «la mayoría», «casi todos», «varios» (pide 3 o más), «muchos», «buena parte», cuando las cifras o las menciones muestran menos.
 8. contradiccion — dos bloques que no pueden ser ciertos a la vez; señala el que la evidencia desmiente.
 
+BLOQUES DEL CORREO: (bajada) y (contexto) se revisan como el párrafo. En una viñeta, la primera oración es su titular: tiene que decir lo mismo que el texto que le sigue y que las menciones. (atención) sugiere qué dato conviene tener a mano: no revises la sugerencia, revisa el señalamiento, la pregunta, el plazo o la decisión que nombra, y señálala si no consta en las menciones o si las menciones lo contradicen. (asunto N) tiene la forma «Tema: punto que sigue abierto»: señálalo si las menciones muestran que ese punto ya se resolvió, o si lo que dice del tema no coincide con ellas. (día pico N) tiene la forma «Día N: qué pasó»: señálalo si las menciones escritas ese día cuentan otra cosa o el hecho es de otro día (tipo 'fecha').
+
 NO es defecto: el estilo; un redondeo razonable; la cláusula de nivel «a 14 días el X % de las menciones es negativo y a 28 días el Y %» al lado de una variación o de un asunto (la exige una regla del correo y habla de toda la agencia: no la señales aunque la oración venga hablando de un tema); citar un medio o un dato que no aparece en las menciones (son una selección, no todas), salvo que contradiga algo que sí aparece. La falta de evidencia no es defecto; la contradicción con la evidencia sí.
 
 En 'quote' copia la oración defectuosa COMPLETA y TAL CUAL está en el bloque, de la primera palabra al punto final, sin cambiarle nada. Una entrada por oración. En 'evidence' copia el fragmento del hecho o de la mención que la contradice. Escribe 'why' en español, en una o dos oraciones. Si un bloque está bien, no lo menciones. Si todo está bien, devuelve la lista vacía.`;
 
 export interface VerifierBlock { code: string; where: string; text: string }
 
+/**
+ * Texto de un bloque tal como lo lee el verificador: sin HTML. Una viñeta con
+ * titular inicial (`<strong>…</strong>`) se entrega con el titular cerrado como
+ * una oración aparte, para que lo pueda citar solo.
+ */
+function blockText(text: string, kind: string): string {
+  const flat = (s: string) => stripTags(s).replace(/\s+/g, ' ').trim();
+  const lead = kind === 'item' ? splitLead(text) : null;
+  if (!lead) return flat(text);
+  const title = flat(lead.lead);
+  return `${/[.!?…]$/.test(title) ? title : `${title}.`} ${flat(lead.rest)}`.trim();
+}
+
 /** Bloques no vacíos del borrador, en el orden en que se leen: `B1`, `B2`… */
 export function verifierBlocks(d: Draft): VerifierBlock[] {
   return listDraftUnits(d)
     .filter((u) => stripTags(u.text ?? '').trim())
-    .map((u, i) => ({ code: `B${i + 1}`, where: u.where, text: stripTags(u.text).replace(/\s+/g, ' ').trim() }));
+    .map((u, i) => ({ code: `B${i + 1}`, where: u.where, text: blockText(u.text, u.kind) }));
 }
 
 export interface VerifierPromptInput {
@@ -157,8 +172,15 @@ export interface VerifierApplyResult {
  * se toca (tiene su propio chequeo y la muestra no encontró defectos en él):
  * un hallazgo sobre el titular queda como aviso. Un ítem que queda vacío se
  * retira; un párrafo vacío lo repone quien llama.
+ *
+ * En un correo editorial (`opts.editorial`; por defecto, si el borrador trae
+ * los bloques editoriales) se respeta el tipo de bloque: una viñeta conserva
+ * su titular inicial y, si el hallazgo es sobre el titular o no le queda
+ * cuerpo, sale entera; la atención y cada día pico son todo o nada; un asunto
+ * señalado queda en '' en su sitio (la lista de asuntos no se acorta).
  */
-export function applyVerifierFindings(final: Draft, findings: VerifierFinding[]): VerifierApplyResult {
+export function applyVerifierFindings(final: Draft, findings: VerifierFinding[], opts: { editorial?: boolean } = {}): VerifierApplyResult {
+  const editorial = opts.editorial ?? isEditorialDraft(final);
   const blocks = verifierBlocks(final);
   const byWhere = new Map<string, VerifierFinding[]>();
   const unapplied: VerifierFinding[] = [];
@@ -173,25 +195,23 @@ export function applyVerifierFindings(final: Draft, findings: VerifierFinding[])
     const mine = byWhere.get(where);
     if (!mine?.length) return text;
     const used = new Set<VerifierFinding>();
-    const kept: string[] = [];
-    for (const s of splitSentences(text)) {
+    const r = pruneSentences(text, kind, (s) => {
       // La oración de nivel que añade el código (`levelSentence`) no se quita nunca.
       const hits = LEVEL_ONLY_RE.test(stripTags(s).trim()) ? [] : mine.filter((f) => sentenceMatchesQuote(s, f.quote));
-      if (!hits.length) { kept.push(s); continue; }
       hits.forEach((h) => used.add(h));
-      log.push({
-        action: 'frase_removida', where, text: s,
-        reasons: hits.map((h) => ({ where, type: 'verificador' as const, quote: `${h.type}: ${h.why}`.slice(0, 400), severity: 'hard' as const })),
-      });
-    }
+      return hits.map((h) => ({ where, type: 'verificador' as const, quote: `${h.type}: ${h.why}`.slice(0, 400), severity: 'hard' as const }));
+    }, { editorial });
+    for (const x of r.removed) log.push({ action: 'frase_removida', where, text: x.text, reasons: x.reasons });
     unapplied.push(...mine.filter((f) => !used.has(f)));
-    const out = kept.join(' ');
-    return kind === 'item' && !stripTags(out).trim() ? REMOVED : out;
+    // Ítem de lista vacío: sale de la lista. La atención, un día pico o un asunto quedan en ''.
+    return kind === 'item' && r.emptied ? REMOVED : r.text;
   });
   const keep = (xs: string[] | undefined) => (xs ?? []).filter((x) => x !== REMOVED);
   const draft: Draft = { ...marked, highlights: keep(marked.highlights) };
   if (marked.insights) draft.insights = { negative: keep(marked.insights.negative), neutral: keep(marked.insights.neutral), positive: keep(marked.insights.positive) };
   if (marked.comparison) draft.comparison = keep(marked.comparison);
   if (marked.sections) draft.sections = Object.fromEntries(Object.entries(marked.sections).map(([k, s]) => [k, { narrative: s.narrative, points: keep(s.points) }]));
+  // Un día pico señalado sale de la lista; `issues` es posicional y no se filtra.
+  if (marked.peaks) draft.peaks = marked.peaks.filter((x) => stripTags(x).trim());
   return { draft, log, unapplied };
 }

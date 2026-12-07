@@ -158,11 +158,25 @@ export interface FindingItem {
   dates?: string;
 }
 
+/**
+ * Punto pendiente (solo perfiles editoriales): un señalamiento, una pregunta,
+ * un plazo o una decisión que sigue sin respuesta y que consta en las
+ * muestras. Es lo único en lo que puede apoyarse el bloque `attention`.
+ */
+export interface FindingOpenPoint {
+  what: string;
+  evidence: string[];
+  who_said?: string;
+  dates?: string;
+}
+
 export interface Findings {
   threads: FindingThread[];
   week: { negative: FindingItem[]; neutral: FindingItem[]; positive: FindingItem[] };
   tone_of_day?: string;
   cautions?: string[];
+  /** Solo perfiles editoriales (`daily`, `weekly`); lista vacía si el analista no trae ninguno. */
+  open_points?: FindingOpenPoint[];
 }
 
 export interface DraftSection {
@@ -180,6 +194,24 @@ export interface Draft {
   comparison?: string[];
   /** Solo scorecard: signal, emerging, crisis. */
   sections?: Record<string, DraftSection>;
+  // ---- Perfiles editoriales (correos «Primera plana»: `daily` y `weekly`) ----
+  /** Bajada bajo el titular: 1 o 2 oraciones. */
+  deck?: string;
+  /** Lo que venía de antes y ayuda a entender el hecho principal. '' si las muestras no lo dan. */
+  context?: string;
+  /**
+   * «Atención prioritaria sugerida». TODO O NADA: si una etapa le quita una
+   * oración, el bloque completo queda en ''.
+   */
+  attention?: string;
+  /**
+   * Una línea por asunto abierto («Tema: punto que sigue abierto»).
+   * POSICIONAL: `issues[i]` nombra el asunto abierto `i` de la tabla. Ninguna
+   * etapa borra ni reordena ítems; el que no se sostiene queda en ''.
+   */
+  issues?: string[];
+  /** Qué pasó en los días con más menciones: «Martes 1: …» (máximo 3). */
+  peaks?: string[];
 }
 
 export type QaDefectType =
@@ -193,6 +225,10 @@ export type QaDefectType =
   | 'intencion_atribuida'
   | 'sin_respaldo'
   | 'publicacion_vieja_como_del_dia'
+  /** Solo perfiles editoriales: conteo, porcentaje o comparación de volumen en la prosa. */
+  | 'cifra_en_prosa'
+  /** Solo perfiles editoriales: sugerencia fuera de `attention`, o un `attention` sin punto pendiente que conste. */
+  | 'recomendacion'
   | 'otro';
 
 export interface QaDefect {
@@ -231,7 +267,27 @@ export type CodeDefectType =
   /** INT-02 (cierre): un conteo usado como dinero («{{issue_3_week}} mil dólares»). */
   | 'marcador_como_monto'
   /** INT-02 (cierre): oración que el verificador final señaló contra las muestras. */
-  | 'verificador';
+  | 'verificador'
+  /**
+   * Primera plana: un marcador `{{id}}`, un conteo de menciones, un porcentaje
+   * o una comparación de volumen en la prosa de un correo editorial (las cifras
+   * viven en las tarjetas, las tablas y la gráfica).
+   */
+  | 'cifra_en_prosa'
+  /** Primera plana: `attention` sin punto pendiente del analista, sin infinitivo inicial, o que evalúa o apremia. */
+  | 'atencion_fuera_de_regla'
+  /**
+   * Primera plana: un bloque que no tiene la forma que el correo espera (un
+   * asunto sin «Tema: punto», o que habla de otro asunto; un día pico que no es
+   * de los días con más menciones; una viñeta sin su titular inicial).
+   */
+  | 'bloque_fuera_de_forma'
+  /**
+   * Primera plana: el texto nombra a un ciudadano particular (el autor de un
+   * comentario en una publicación de la agencia). Regla 04 de la constitución:
+   * se dice «un usuario en Facebook», no su nombre ni su usuario.
+   */
+  | 'particular_nombrado';
 
 /**
  * Defecto detectado por código. `hard`: la red de seguridad actúa (quita la

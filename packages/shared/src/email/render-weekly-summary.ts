@@ -1,44 +1,69 @@
 /**
- * Template HTML del RESUMEN SEMANAL (jul 2026; cromo «Instrumento» desde
- * sep 2026, camino A del rediseño de correos).
+ * Template HTML del RESUMEN SEMANAL de Radar by Citizen Echo.
  *
  * Llega los viernes y compara la semana cerrada (7 días terminando ayer)
- * contra la anterior. Orden aprobado:
+ * contra la anterior. Cromo «Primera plana» (dic 2026): se lee como la portada
+ * de un diario, con el TITULAR primero y las cifras al final. Orden:
  *
- *   1. Lecturas — los 4 indicadores con su delta semanal.
- *   2. La semana en un vistazo — titular, foto opcional, párrafo.
- *   3. Semana vs semana — tabla de menciones y sentimiento.
- *   4. Ritmo diario — columnas pareadas (anterior gris, actual grafito).
- *   5. Qué cambió — viñetas del LLM.
- *   6. Tópicos — esta semana, anterior, cambio y % negativo.
- *   7. Lo más resonante — menciones top con miniatura opcional.
+ *   1. Cabecera y franja de edición (Semanal · agencia · semana).
+ *   2. Antetítulo «La semana», titular, bajada y foto opcional.
+ *   3. El párrafo de la semana y «El contexto».
+ *   4. «También esta semana»: los demás hechos, cada uno con su titular.
+ *   5. «Atención prioritaria sugerida» (solo si el motor la escribió).
+ *   6. Asuntos abiertos: tema, punto abierto y sus líneas de dato.
+ *   7. «Qué cambió frente a la semana anterior».
+ *   8. «Lo que se dijo en la semana», rotulado por tono.
+ *   9. «La semana en cifras»: lecturas, semana contra semana, nivel, ritmo
+ *      diario, días pico y tópicos; y «Lo más resonante».
  *
- * Las secciones condicionales se numeran en orden de aparición para no dejar
- * huecos ("02 → 05"). Indicadores NUMÉRICOS (paridad dashboard).
+ * La prosa no lleva conteos ni variaciones: eso vive en el bloque 9, con las
+ * mismas cifras del dashboard (formatMetric / formatDelta). Los bloques 2 a 8
+ * dependen de textos opcionales (`interpretation`, `weeklyHeadline`,
+ * `highlights`): si faltan —bundle viejo del lambda, camino legacy, borrador
+ * degradado— el bloque no se emite y el correo se lee igual.
  */
 
 import type { DeltaDisplay } from '../format/metrics-display';
 import { esc, fmtInt, type EmailMetric } from './chrome';
+import type { EditorialText } from './editorial';
 import {
-  INSTRUMENT as T,
-  FONT_MONO,
-  FONT_SANS,
-  actionRow,
-  compareTable,
-  deltaMono,
-  heroImage,
-  instrumentDocument,
-  mentionRow,
-  mono,
-  numberedList,
-  pairedColumnChart,
-  readoutRow,
-  sectionLabel,
-  sectionRow,
-  swatch,
-} from './instrument';
-
-import { interpretationMethodologyNote, openIssuesSection, sustainedLevelBox, sustainedLevelRow } from './interpretation-blocks';
+  FRONT as F,
+  RADAR_BRAND,
+  frontAttention,
+  frontCountDeltaColor,
+  frontDeck,
+  frontDelta,
+  frontDocument,
+  frontFigures,
+  frontHeadline,
+  frontKicker,
+  frontNote,
+  frontPhoto,
+  frontProse,
+  frontSectionHead,
+  frontStories,
+  frontStrong,
+  frontSwatch,
+  frontTable,
+  frontToneHex,
+  type FrontFigure,
+  type FrontStory,
+} from './frontpage';
+import { frontLevelHtml, frontOpenIssuesBlock, frontPeaksHtml, frontSaidBlock } from './frontpage-blocks';
+import {
+  frontAction,
+  frontAgency,
+  frontCaption,
+  frontChange,
+  frontFlow,
+  frontLegend,
+  frontMentions,
+  frontPairedColumns,
+  frontSplitStory,
+  frontTableM,
+  type FrontBlock,
+} from './frontpage-kit';
+import { interpretationMethodologyNote } from './interpretation-blocks';
 import type { OpenIssuesResult } from '../narratives/open-issues';
 import type { SustainedLevel } from '../narratives/sustained-level';
 
@@ -158,7 +183,7 @@ export interface WeeklyInterpretation {
   windowLabel?: string;
   /** Rótulo de la semana de comparación («19 – 25 oct 2026»). */
   prevWindowLabel?: string;
-  /** Viñetas de hechos de la semana (van bajo el párrafo, en «La semana en un vistazo»). */
+  /** Viñetas de hechos de la semana: van en «También esta semana», cada una con su titular entre <strong>. */
   weekHighlights?: string[];
   /** 1 o 2 insights por sentimiento sobre la semana. Sin ítems, no hay sección. */
   insights?: { negative: string[]; neutral: string[]; positive: string[] } | null;
@@ -176,6 +201,12 @@ export interface WeeklyInterpretation {
    */
   sustainedLevel?: SustainedLevel | null;
   openIssues?: OpenIssuesResult | null;
+  /**
+   * «Primera plana» (dic 2026): bajada, contexto, atención prioritaria,
+   * nombre y punto abierto de cada asunto, y qué pasó en los días pico.
+   * Ausente, esos bloques no se emiten.
+   */
+  editorial?: EditorialText | null;
 }
 
 // ------------------------------------------------------------
@@ -185,9 +216,9 @@ export interface WeeklyInterpretation {
 type Sentiment = 'negative' | 'neutral' | 'positive';
 
 const SENTIMENTS: Array<{ key: Sentiment; label: string; color: string }> = [
-  { key: 'negative', label: 'Negativo', color: T.neg },
-  { key: 'neutral', label: 'Neutral', color: T.neu },
-  { key: 'positive', label: 'Positivo', color: T.pos },
+  { key: 'negative', label: 'Negativas', color: F.neg },
+  { key: 'neutral', label: 'Neutrales', color: F.neu },
+  { key: 'positive', label: 'Positivas', color: F.pos },
 ];
 
 function share(n: number, total: number): number {
@@ -195,167 +226,237 @@ function share(n: number, total: number): number {
   return Math.round((n / total) * 100);
 }
 
-/**
- * Delta en mono o "—" sin base de comparación. `judged: false` lo pinta en
- * gris: el volumen total, el neutral y el de un tópico cambian sin que eso
- * sea bueno o malo, y el color se reserva para lo que sí se juzga.
- */
-function deltaOrDash(dd: DeltaDisplay | null | undefined, judged = true): string {
-  return deltaMono(dd, judged ? undefined : T.text2) || `<span style="font-family:${FONT_MONO};color:${T.text3};">—</span>`;
-}
+const stripTags = (s: string) => s.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+const nonEmpty = (x: string | null | undefined): x is string => Boolean(x && stripTags(x));
 
-const TH = `font-family:${FONT_MONO};font-size:12px;font-weight:400;color:${T.text3};padding:0 0 8px 0;border-bottom:1px solid ${T.rule};`;
-const TD_NUM = `font-family:${FONT_MONO};font-size:14px;padding:8px 0;border-bottom:1px solid ${T.line};white-space:nowrap;`;
+/** Viñetas del motor (o del texto legacy) → notas, con su titular si lo traen. */
+function toStories(items: string[] | null | undefined): FrontStory[] {
+  return (items ?? []).filter(nonEmpty).slice(0, 4).map((h) => {
+    const p = frontSplitStory(h);
+    return { title: p.title, bodyHtml: p.body };
+  });
+}
 
 // ------------------------------------------------------------
 // Secciones
 // ------------------------------------------------------------
 
-/** Lecturas: los 4 indicadores en una rejilla 2×2. */
-function renderReadouts(data: WeeklySummaryRenderData): string {
+/** 2 y 3 · Antetítulo, titular, bajada, foto, párrafo de la semana y contexto. */
+function leadBlocks(data: WeeklySummaryRenderData): FrontBlock[] {
+  const ed = data.interpretation?.editorial;
+  const headline = (data.weeklyHeadline ?? '').trim() || `Semana del ${data.weekLabel}`;
+  const summary = nonEmpty(data.weeklySummary) ? data.weeklySummary : '';
+  return [
+    {
+      html: `${frontKicker('La semana')}
+              ${frontHeadline(headline)}
+              ${frontDeck(ed?.deck)}`,
+      gap: 26,
+    },
+    { html: frontPhoto(data.heroImage ? { ...data.heroImage, alt: data.heroImage.alt ?? headline } : null), gap: 20 },
+    {
+      html: `${frontProse(summary)}
+              ${frontProse(ed?.context, { runIn: 'El contexto.', top: summary ? 12 : 0 })}`,
+      gap: 18,
+    },
+  ];
+}
+
+/** 4 · «También esta semana»: los demás hechos. Con titular van de a dos; sin él (texto legacy), en lista. */
+function storiesBlock(data: WeeklySummaryRenderData): FrontBlock | null {
+  const items = toStories(data.interpretation?.weekHighlights);
+  if (!items.length) return null;
+  const titled = items.every((x) => x.title);
+  return {
+    html: `${frontSectionHead(titled ? 'También esta semana' : 'Para resaltar')}
+              <div style="margin-top:${titled ? 12 : 0}px;">${frontStories(items, { columns: titled ? 2 : 1 })}</div>`,
+    gap: 26,
+    tail: titled ? 0 : 14,
+  };
+}
+
+/** 7 · «Qué cambió frente a la semana anterior»: la comparación, a una columna. */
+function changesBlock(data: WeeklySummaryRenderData, rule: 'thin' | 'none'): FrontBlock | null {
+  const items = toStories(data.highlights);
+  if (!items.length) return null;
+  return {
+    html: `${frontSectionHead('Qué cambió frente a la semana anterior', { rule, aside: data.prevWeekLabel })}
+              ${frontStories(items, { columns: 1 })}`,
+    gap: 28,
+    tail: 14,
+  };
+}
+
+/** 8 · «Lo que se dijo en la semana» (solo con el motor). Sin ítems, no hay sección. */
+function saidBlock(data: WeeklySummaryRenderData): FrontBlock | null {
+  const ins = data.interpretation?.insights;
+  if (!ins || !(['negative', 'neutral', 'positive'] as const).some((k) => (ins[k] ?? []).some(nonEmpty))) return null;
+  // Sin rótulo de ventana a la derecha: la franja de edición ya dice la semana.
+  return { html: frontSaidBlock(ins, { title: 'Lo que se dijo en la semana' }), gap: 28, tail: 12 };
+}
+
+/**
+ * Color del delta de un indicador donde MENOS es mejor (la polarización: sus
+ * bandas van de «sin división» a «polarizada»). El lambda arma ese delta sin
+ * invertir el tono, así que la baja llegaría en rojo; aquí manda la dirección.
+ */
+function lowerIsBetter(dd: DeltaDisplay | null | undefined): string | undefined {
+  if (!dd || !dd.hasBaseline) return undefined;
+  if (dd.direction === 'down') return F.posText;
+  if (dd.direction === 'up') return F.negText;
+  return F.muted;
+}
+
+/** Lecturas: los 4 indicadores con su variación contra la semana anterior. */
+function readingCells(data: WeeklySummaryRenderData): FrontFigure[] {
   const m = data.metrics;
-  if (!m) return '';
-  const cell = (label: string, metric: EmailMetric | undefined) => metric
-    ? {
-        label,
-        valueHtml: esc(metric.display.value ?? '—'),
-        hintHtml: deltaMono(metric.delta) || (metric.hint ? esc(metric.hint) : ''),
-      }
-    : null;
-  const cells = [
-    cell('Riesgo de crisis', m.crisis),
+  if (!m) return [];
+  const cell = (label: string, metric: EmailMetric | undefined, opts: { stateColor?: boolean; deltaColor?: string } = {}): FrontFigure | null => {
+    if (!metric) return null;
+    const raw = metric.display.value ?? '—';
+    // «5.5 / 10» → la cifra grande y el « / 10» chico a su lado.
+    const scale = raw.match(/^(.*\S)\s*\/\s*10$/);
+    const tone = metric.display.tone;
+    return {
+      label,
+      value: scale ? scale[1] : raw,
+      suffix: scale ? ' / 10' : undefined,
+      // El color de la cifra solo aparece cuando el ESTADO lo pide (sobre umbral).
+      valueColor: opts.stateColor && (tone === 'neg' || tone === 'warn') ? frontToneHex(tone) : undefined,
+      // `'metric'`: un indicador siempre lleva flecha («↑ 2», no «2 más»), como en el Diario.
+      hintHtml: frontDelta(metric.delta, opts.deltaColor, 'metric') || (metric.hint ? esc(metric.hint) : ''),
+    };
+  };
+  return [
+    cell('Indicador de crisis', m.crisis, { stateColor: true }),
     cell('Sentimiento neto', m.nss),
     cell('Salud de marca', m.bhi),
-    cell('Polarización', m.polarization),
-  ].filter((c): c is NonNullable<typeof c> => c != null);
-  const rows: string[] = [];
-  for (let i = 0; i < cells.length; i += 2) rows.push(readoutRow(cells.slice(i, i + 2)));
-  return rows.join('\n');
+    cell('Polarización', m.polarization, { deltaColor: lowerIsBetter(m.polarization?.delta) }),
+  ].filter((c): c is FrontFigure => c != null);
 }
 
-function renderGlance(data: WeeklySummaryRenderData, sec: string): string {
-  const headline = (data.weeklyHeadline ?? '').trim();
-  const h2 = headline
-    ? `<h2 class="force-text-dark" style="margin:0 0 14px 0;font-family:${FONT_SANS};font-size:20px;font-weight:600;line-height:1.3;color:${T.ink};">${esc(headline)}</h2>`
-    : '';
-  const img = heroImage(data.heroImage ? { ...data.heroImage, alt: data.heroImage.alt ?? headline } : null);
-  const it = data.interpretation;
-  if (it) {
-    // Texto del motor: rótulo con la semana y las viñetas de hechos bajo el párrafo.
-    const win = it.windowLabel?.trim();
-    const list = numberedList(it.weekHighlights ?? [], { marginTop: 14 });
-    return sectionRow(`
-              ${sectionLabel(win ? `${sec} · La semana en un vistazo · ${win}` : `${sec} · La semana en un vistazo`)}
-              ${h2}
-              ${img}
-              <p style="margin:0;font-size:15px;line-height:1.6;color:${T.ink2};">${data.weeklySummary}</p>${list ? `
-              ${list}` : ''}`);
-  }
-  return sectionRow(`
-              ${sectionLabel(`${sec} · La semana en un vistazo`)}
-              ${h2}
-              ${img}
-              <p style="margin:0;font-size:15px;line-height:1.6;color:${T.ink2};">${data.weeklySummary}</p>`);
+/** Semana contra semana: menciones y sentimiento, esta · anterior · cambio. */
+function weekTable(data: WeeklySummaryRenderData): string {
+  const { totals, prevTotals } = data;
+  const cur = (n: number, pct?: number) =>
+    `<span style="white-space:nowrap;"><strong style="color:${F.ink};">${fmtInt(n)}</strong>${pct == null ? '' : ` <span style="color:${F.muted};">· ${pct}%</span>`}</span>`;
+  const prev = (n: number) => `<span style="color:${F.muted};white-space:nowrap;">${fmtInt(n)}</span>`;
+  return frontTable(['', 'Esta semana', 'Anterior', 'Cambio'], [
+    // El total y el neutral cambian sin que eso sea bueno o malo: van en gris.
+    { labelHtml: 'Menciones', strong: true, cells: [cur(totals.total), prev(prevTotals.total), frontChange(data.totalDelta, F.muted)] },
+    ...SENTIMENTS.map((s) => ({
+      labelHtml: `${frontSwatch(s.color)}${s.label}`,
+      cells: [
+        cur(totals[s.key], share(totals[s.key], totals.total)),
+        prev(prevTotals[s.key]),
+        frontChange(data.sentimentDelta[s.key], frontCountDeltaColor(s.key, data.sentimentDelta[s.key])),
+      ],
+    })),
+  ]);
 }
 
 /**
- * Chip de composición (interpretación v1): parte de las menciones que son
- * comentarios de usuarios en publicaciones de redes de la agencia, esta semana
- * y la anterior. Vacío sin `interpretation.composition` (legacy).
+ * Aviso de composición (interpretación v1): qué parte de las menciones son
+ * comentarios de usuarios en publicaciones de redes de la agencia. Solo
+ * cuando pesa (5 % o más en alguna de las dos semanas); con menos es ruido.
  */
-function compositionChip(data: WeeklySummaryRenderData): string {
+function compositionNote(data: WeeklySummaryRenderData): string {
   const c = data.interpretation?.composition;
   if (!c || !Number.isFinite(c.weekPct)) return '';
-  const prev = c.prevWeekPct != null && Number.isFinite(c.prevWeekPct) ? ` · semana anterior: ${Math.round(c.prevWeekPct)}%` : '';
-  return `
-              <div style="margin-top:12px;padding:6px 10px;border:1px solid ${T.line};font-family:${FONT_MONO};font-size:12px;line-height:1.5;color:${T.ink2};">${esc(`${Math.round(c.weekPct)}% de las menciones de la semana son comentarios de usuarios en publicaciones de redes de la agencia${prev}`)}</div>`;
+  const prev = c.prevWeekPct != null && Number.isFinite(c.prevWeekPct) ? Math.round(c.prevWeekPct) : null;
+  if (Math.round(c.weekPct) < 5 && (prev == null || prev < 5)) return '';
+  return esc(`${Math.round(c.weekPct)}% de las menciones de la semana son comentarios de usuarios en publicaciones de redes de la agencia${prev == null ? '' : ` · semana anterior: ${prev}%`}`);
 }
 
-function renderWeekVsWeek(data: WeeklySummaryRenderData, sec: string): string {
-  const { totals, prevTotals } = data;
-  return sectionRow(`
-              ${sectionLabel(`${sec} · Semana vs semana`)}
-              ${compareTable({
-                headers: ['Sentimiento', 'Esta', 'Anterior', 'Cambio'],
-                rows: [
-                  { labelHtml: 'Menciones', cur: fmtInt(totals.total), prev: fmtInt(prevTotals.total), changeHtml: deltaOrDash(data.totalDelta, false), strong: true },
-                  ...SENTIMENTS.map((s) => ({
-                    labelHtml: `${swatch(s.color)}${esc(s.label)}`,
-                    cur: `${fmtInt(totals[s.key])} <span style="color:${T.text3};font-size:12px;">· ${share(totals[s.key], totals.total)}%</span>`,
-                    prev: fmtInt(prevTotals[s.key]),
-                    changeHtml: deltaOrDash(data.sentimentDelta[s.key], s.key !== 'neutral'),
-                  })),
-                ],
-              })}${compositionChip(data)}${sustainedLevelBox(data.interpretation?.sustainedLevel, { marginTop: 12 })}`);
-}
-
-function renderRhythm(data: WeeklySummaryRenderData, sec: string): string {
+/** Ritmo diario: cada día junto al mismo día de la semana anterior. */
+function rhythmHtml(data: WeeklySummaryRenderData): string {
   const days = data.dailyCompare ?? [];
   if (!days.length) return '';
-  const alt = 'Volumen diario, esta semana vs la anterior: ' +
-    days.map((d) => `${d.label}: ${d.cur} (antes ${d.prev})`).join('; ');
-  return sectionRow(`
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:6px;">
-                <tr>
-                  <td align="left" valign="top">${sectionLabel(`${sec} · Ritmo diario`)}</td>
-                  <td align="right" valign="top" style="font-size:12px;color:${T.text2};white-space:nowrap;">${swatch(T.ink)}Esta semana &nbsp; ${swatch(T.ref)}Anterior</td>
-                </tr>
-              </table>
-              ${pairedColumnChart(days, { height: 120, barWidth: 18, alt })}`);
+  const alt = 'Menciones por día, esta semana y la anterior: ' + days.map((d) => `${d.label}: ${d.cur} (antes ${d.prev})`).join('; ');
+  const legend = frontLegend([{ color: F.ink, label: 'Esta semana' }, { color: F.bar, label: 'Anterior' }]);
+  return `<div style="margin-top:20px;">${frontCaption('Menciones por día', legend)}</div>
+              <div style="margin-top:10px;">${frontPairedColumns(days, { alt })}</div>`;
 }
 
-function renderHighlights(items: string[], sec: string, prevWindowLabel?: string): string {
-  const list = numberedList(items);
-  if (!list) return '';
-  const prev = prevWindowLabel?.trim();
-  return sectionRow(`
-              ${sectionLabel(prev ? `${sec} · Qué cambió · contra ${prev}` : `${sec} · Qué cambió`)}
-              ${list}`);
+/** Tópicos: esta semana, la anterior, el cambio y qué parte fue negativa; y los que salieron. */
+function topicsHtml(data: WeeklySummaryRenderData): string {
+  const items = data.topicsCompare.slice(0, 8);
+  if (!items.length) return frontNote('Sin menciones clasificadas por tópico en la semana.', { top: 18 });
+  const rows = items.map((t) => {
+    // Concentración negativa: el rojo es el dato (la mitad o más del tópico).
+    const neg = t.negShare == null
+      ? `<span style="color:${F.muted};">—</span>`
+      : t.negShare >= 50
+        ? `<strong style="color:${F.negText};">${t.negShare}%</strong>`
+        : `${t.negShare}%`;
+    return {
+      labelHtml: esc(t.topic),
+      cells: [
+        `<strong style="color:${F.ink};">${fmtInt(t.cur)}</strong>`,
+        `<span style="color:${F.muted};">${fmtInt(t.prev)}</span>`,
+        // El volumen de un tópico cambia sin que eso sea bueno o malo: gris.
+        frontChange(t.delta, F.muted),
+        neg,
+      ],
+    };
+  });
+  const gone = (data.goneTopics ?? []).filter((t) => t.topic && t.prev > 0).slice(0, 4);
+  const goneLine = gone.length
+    ? frontNote(`Salieron de la conversación: ${gone.map((t) => `${frontStrong(t.topic)} (${fmtInt(t.prev)} la semana anterior)`).join(' · ')}.`, { top: 10 })
+    : '';
+  return `<div style="margin-top:20px;">${frontTableM(['Tópico', 'Esta', 'Anterior', 'Cambio', '% neg.'], rows, { firstWidth: '40%', hideOnMobile: [2] })}</div>
+              ${goneLine}`;
 }
 
-/** Insights de la semana (solo con el motor): un bloque por sentimiento con ítems. */
-function weeklyInsightBlocks(data: WeeklySummaryRenderData) {
-  const ins = data.interpretation?.insights;
-  if (!ins) return [];
-  return SENTIMENTS
-    .map((s) => ({ ...s, items: (ins[s.key] ?? []).filter((x) => x && x.trim().length > 0) }))
-    .filter((b) => b.items.length > 0);
-}
-
-function renderWeeklyInsights(data: WeeklySummaryRenderData, sec: string): string {
-  const blocks = weeklyInsightBlocks(data);
-  if (!blocks.length) return '';
-  const { totals } = data;
-  const win = data.interpretation?.windowLabel?.trim();
-  const body = blocks.map((b, bi) => `
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="${bi > 0 ? 'margin-top:18px;' : ''}">
-                <tr>
-                  <td align="left" style="padding:0 0 6px 0;border-bottom:1px solid ${T.line};font-size:13px;font-weight:600;color:${T.ink};">${swatch(b.color)}${esc(b.label)}</td>
-                  <td align="right" style="padding:0 0 6px 0;border-bottom:1px solid ${T.line};font-family:${FONT_MONO};font-size:12px;color:${T.text2};">${share(totals[b.key], totals.total)}% del total</td>
-                </tr>
-                ${b.items.map((x) => `<tr><td colspan="2" class="force-text-dark" style="padding:8px 0 0 0;font-size:14px;line-height:1.55;color:${T.ink};">${x}</td></tr>`).join('')}
-              </table>`).join('');
-  return sectionRow(`
-              ${sectionLabel(win ? `${sec} · Insights · ${win}` : `${sec} · Insights`)}
-              ${body}`);
-}
-
-/**
- * Nota de metodología (interpretación v1): universo, ventanas, composición y
- * base mínima de los porcentajes. Vacía sin `interpretation.methodologyNote`.
- */
-function renderMethodology(data: WeeklySummaryRenderData): string {
+/** 9 · «La semana en cifras»: lecturas, semana contra semana, nivel, ritmo diario, días pico y tópicos. */
+function figuresBlock(data: WeeklySummaryRenderData): FrontBlock {
   const it = data.interpretation;
-  const note = [it?.methodologyNote?.trim(), interpretationMethodologyNote(it?.sustainedLevel, it?.openIssues)].filter(Boolean).join(' ');
-  if (!note) return '';
-  return sectionRow(`
-              ${sectionLabel('Cómo se lee este correo')}
-              <p style="margin:0;font-size:12px;line-height:1.55;color:${T.text2};">${esc(note)}</p>`, { padding: '20px 32px' });
+  const cells = readingCells(data);
+  const level = frontLevelHtml(it?.sustainedLevel);
+  return {
+    html: `${frontSectionHead('La semana en cifras', { rule: 'thick', aside: `contra ${data.prevWeekLabel}` })}
+              ${cells.length ? `<div style="margin-top:12px;">${frontFigures(cells)}</div>` : ''}
+              <div style="margin-top:${cells.length ? 18 : 12}px;">${weekTable(data)}</div>
+              ${frontNote(level, { top: 10 })}
+              ${frontNote(compositionNote(data), { top: level ? 4 : 10 })}
+              ${rhythmHtml(data)}
+              ${frontPeaksHtml(it?.editorial?.peaks)}
+              ${topicsHtml(data)}`,
+    // Como en el Diario: el bloque de cifras abre con más aire que una sección.
+    gap: 40,
+  };
+}
+
+const sameStart = (title: string, text: string) => {
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  return norm(text).startsWith(norm(title).replace(/…$/, '').slice(0, 60));
+};
+
+/** «Lo más resonante»: las menciones con más interacciones, para aterrizar la semana en contenido concreto. */
+function resonantBlock(data: WeeklySummaryRenderData): FrontBlock | null {
+  const items = (data.topMentions ?? []).slice(0, 5);
+  if (!items.length) return null;
+  return {
+    html: `${frontSectionHead('Lo más resonante', { aside: 'por interacciones' })}
+              ${frontMentions(items.map((m) => ({
+                source: m.sourceLabel,
+                meta: [m.publishedAtLabel],
+                tone: m.tone,
+                aside: m.engagementLabel,
+                // En redes el título suele ser el inicio del mismo texto; si lo repite, se omite.
+                title: m.title && !sameStart(m.title, m.snippet) ? m.title : null,
+                text: m.snippet,
+                url: m.url,
+                imageUrl: m.imageUrl,
+              })))}`,
+    gap: 24,
+    tail: 12,
+  };
 }
 
 /**
- * Texto de la nota de metodología del semanal con el motor. Sin cifras propias
- * (solo las ventanas y la base mínima de los porcentajes).
+ * Nota de metodología del semanal con el motor. Sin cifras propias (solo las
+ * ventanas y la base mínima de los porcentajes). Va en el pie del correo.
  */
 export function buildWeeklyMethodologyNote(opts: { weekLabel: string; prevWeekLabel: string; minDeltaBase: number }): string {
   return [
@@ -366,68 +467,8 @@ export function buildWeeklyMethodologyNote(opts: { weekLabel: string; prevWeekLa
   ].join(' ');
 }
 
-function renderTopics(data: WeeklySummaryRenderData, sec: string): string {
-  const items = data.topicsCompare.slice(0, 8);
-  if (!items.length) {
-    return sectionRow(`${sectionLabel(`${sec} · Tópicos`)}
-              <div style="font-size:13px;color:${T.text2};">Sin menciones clasificadas por tópico en la semana.</div>`);
-  }
-  const rows = items.map((t, i) => {
-    const b = i === items.length - 1 ? 'border-bottom:0;' : '';
-    // Concentración negativa: el color es el dato (rojo ≥50%, ámbar ≥25%).
-    const neg = t.negShare == null
-      ? `<span style="color:${T.text3};">—</span>`
-      : `<span style="color:${t.negShare >= 50 ? T.neg : t.negShare >= 25 ? T.warn : T.text2};">${t.negShare}%</span>`;
-    return `<tr>
-                  <td style="font-size:14px;font-weight:600;line-height:1.35;padding:8px 8px 8px 0;border-bottom:1px solid ${T.line};${b}">${esc(t.topic)}</td>
-                  <td align="right" style="${TD_NUM}${b}">${fmtInt(t.cur)}</td>
-                  <td align="right" class="hide-mobile" style="${TD_NUM}${b}color:${T.text2};padding-left:10px;">${fmtInt(t.prev)}</td>
-                  <td align="right" style="${TD_NUM}${b}padding-left:10px;">${deltaOrDash(t.delta, false)}</td>
-                  <td align="right" style="${TD_NUM}${b}padding-left:10px;">${neg}</td>
-                </tr>`;
-  }).join('');
-  const gone = (data.goneTopics ?? []).filter((t) => t.topic && t.prev > 0).slice(0, 4);
-  const goneLine = gone.length
-    ? `<div style="margin-top:12px;font-size:13px;line-height:1.5;color:${T.text2};">Salieron de la conversación: ${gone.map((t) => `<strong style="font-weight:600;color:${T.ink};">${esc(t.topic)}</strong> ${mono(`(${fmtInt(t.prev)} la semana anterior)`)}`).join(' · ')}.</div>`
-    : '';
-  return sectionRow(`
-              ${sectionLabel(`${sec} · Tópicos`)}
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-                <tr>
-                  <th align="left" style="${TH}font-family:${FONT_SANS};">Tópico</th>
-                  <th align="right" style="${TH}">Esta</th>
-                  <th align="right" class="hide-mobile" style="${TH}padding-left:10px;">Anterior</th>
-                  <th align="right" style="${TH}padding-left:10px;">Cambio</th>
-                  <th align="right" style="${TH}padding-left:10px;">% neg.</th>
-                </tr>
-                ${rows}
-              </table>
-              ${goneLine}`);
-}
-
-const TONE_WORD: Record<Sentiment, string> = { negative: 'negativo', neutral: 'neutral', positive: 'positivo' };
-
-function renderTopMentions(data: WeeklySummaryRenderData, sec: string): string {
-  const items = (data.topMentions ?? []).slice(0, 5);
-  if (!items.length) return '';
-  const rows = items.map((m, i) => mentionRow({
-    meta: `${m.sourceLabel} · ${m.publishedAtLabel} · ${TONE_WORD[m.tone]} · ${m.engagementLabel}`,
-    title: m.title,
-    text: m.snippet,
-    url: m.url,
-    imageUrl: m.imageUrl,
-    last: i === items.length - 1,
-  })).join('');
-  return sectionRow(`
-              ${sectionLabel(`${sec} · Lo más resonante`)}
-              ${rows}`);
-}
-
-/**
- * Vista previa del inbox: el volumen contra la semana anterior y los dos
- * movimientos que más pesan, para que el asunto pueda ser el titular.
- */
-export function weeklyPreheader(data: WeeklySummaryRenderData): string {
+/** Las cifras que cambiaron, en una línea: respaldo de la vista previa del inbox. */
+function figuresPreheader(data: WeeklySummaryRenderData): string {
   const parts: string[] = [];
   const td = data.totalDelta;
   parts.push(`${fmtInt(data.totals.total)} menciones vs ${fmtInt(data.prevTotals.total)}${td.hasBaseline && td.value ? ` (${td.value})` : ''}`);
@@ -441,46 +482,50 @@ export function weeklyPreheader(data: WeeklySummaryRenderData): string {
   return parts.join(' · ');
 }
 
+/**
+ * Vista previa del inbox (lo que se lee bajo el asunto). El asunto es el
+ * titular; la vista previa es la BAJADA, que cuenta el segundo hecho de la
+ * semana. Sin bajada (legacy o motor sin ella): el volumen contra la semana
+ * anterior y los dos movimientos que más pesan.
+ */
+export function weeklyPreheader(data: WeeklySummaryRenderData): string {
+  const deck = stripTags(data.interpretation?.editorial?.deck ?? '');
+  return deck || figuresPreheader(data);
+}
+
 // ------------------------------------------------------------
 // Render principal
 // ------------------------------------------------------------
 
 export function renderWeeklySummaryHtml(data: WeeklySummaryRenderData): string {
-  let n = 0;
-  const next = () => String(++n).padStart(2, '0');
-
   const it = data.interpretation;
-  const sections = [
-    renderReadouts(data),
-    // INT-01: el nivel junto a las variaciones de los indicadores, y los
-    // asuntos abiertos tras el vistazo (solo con el motor).
-    data.metrics ? sustainedLevelRow(it?.sustainedLevel) : '',
-    renderGlance(data, next()),
-    it?.openIssues ? openIssuesSection(it.openIssues, next(), { negThresholdPct: it.sustainedLevel?.thresholds.negPct }) : '',
-    renderWeekVsWeek(data, next()),
-  ];
-  const rhythm = (data.dailyCompare ?? []).length ? renderRhythm(data, next()) : '';
-  const highlights = data.highlights.some((s) => s && s.trim()) ? renderHighlights(data.highlights, next(), data.interpretation?.prevWindowLabel) : '';
-  // Solo con el motor (interpretation): insights de la semana tras «Qué cambió».
-  const insights = weeklyInsightBlocks(data).length ? renderWeeklyInsights(data, next()) : '';
-  const topics = renderTopics(data, next());
-  const mentions = (data.topMentions ?? []).length ? renderTopMentions(data, next()) : '';
-  sections.push(rhythm, highlights);
-  if (insights) sections.push(insights);
-  sections.push(topics, mentions);
-  const methodology = renderMethodology(data);
-  if (methodology) sections.push(methodology);
-  if (data.dashboardUrl) sections.push(actionRow(data.dashboardUrl, 'Abrir la semana en el dashboard'));
+  const ed = it?.editorial;
+  const hasAttention = nonEmpty(ed?.attention);
+  const hasIssues = Boolean(it?.openIssues);
 
-  return instrumentDocument({
-    title: `Resumen semanal ECO · ${data.agencyShortName} · ${data.weekLabel}`,
+  const contentRows = frontFlow([
+    ...leadBlocks(data),
+    storiesBlock(data),
+    { html: frontAttention(hasAttention ? ed?.attention : null), gap: 28 },
+    // Sin filete cuando arriba está el recuadro de atención, que ya cierra con uno.
+    hasIssues ? { html: frontOpenIssuesBlock(it?.openIssues, ed?.issueTitles, { rule: hasAttention ? 'none' : 'thin' }), gap: 28, tail: 14 } : null,
+    changesBlock(data, hasAttention && !hasIssues ? 'none' : 'thin'),
+    saidBlock(data),
+    figuresBlock(data),
+    resonantBlock(data),
+    data.dashboardUrl ? { html: frontAction(data.dashboardUrl, 'Abrir la semana en el dashboard'), gap: 28 } : null,
+  ]);
+
+  // Solo con el motor (interpretation); en legacy el pie no lleva nota extra.
+  const methodology = [it?.methodologyNote?.trim(), interpretationMethodologyNote(it?.sustainedLevel, it?.openIssues)].filter(Boolean).join(' ');
+
+  return frontDocument({
+    title: `${RADAR_BRAND.full} · Semanal · ${data.agencyShortName} · ${data.weekLabel}`,
     preheader: weeklyPreheader(data),
     kind: 'weekly',
-    heading: {
-      kicker: data.agencyKicker,
-      title: `Semana del ${data.weekLabel}`,
-      meta: `comparada con ${data.prevWeekLabel} · actualizado ${data.updatedAtLabel}`,
-    },
-    contentRows: sections.filter(Boolean).join('\n'),
+    agency: frontAgency(data.agencyName),
+    dateLabel: data.weekLabel,
+    contentRows,
+    footerExtra: methodology || null,
   });
 }

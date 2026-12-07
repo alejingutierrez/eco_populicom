@@ -21,7 +21,7 @@
  * de una composición guardada lo aplica igual.
  */
 import { listDraftUnits, mapDraft } from './lint';
-import { splitSentences, type SafetyNetLogEntry } from './safety-net';
+import { pruneSentences, splitLead, splitSentences, type SafetyNetLogEntry } from './safety-net';
 import type { CodeDefect, Draft, Fact } from './types';
 
 const MARKER_RE = /\{\{([a-zA-Z0-9_\-]+)\}\}/g;
@@ -32,6 +32,12 @@ const fold = (s: string) => (s ?? '').normalize('NFD').replace(/\p{M}/gu, '').to
 export interface BodyCheckContext {
   facts: Record<string, Fact>;
   scope: 'day' | 'period';
+  /**
+   * Correos «Primera plana»: al quitar una oración se respeta el tipo de bloque
+   * (una viñeta conserva su titular, la atención es todo o nada y un asunto
+   * queda en '' en su sitio).
+   */
+  editorial?: boolean;
 }
 
 // ------------------------------------------------------------------ asunto sin nombre
@@ -176,6 +182,24 @@ export function enforceBodyClaims(raw: Draft, ctx: BodyCheckContext): { draft: D
   const log: SafetyNetLogEntry[] = [];
   const draft = mapDraft(raw, (text, where, kind) => {
     if (kind === 'headline' || !stripHtml(text).trim()) return text;
+    if (ctx.editorial) {
+      // El titular de la viñeta cuenta como una oración anterior: si nombra el
+      // asunto, las cifras de la oración que sigue ya tienen dueño.
+      const lead = kind === 'item' ? splitLead(text) : null;
+      const leadText = lead ? stripHtml(lead.lead).trim() : '';
+      const unnamedOf = (body: string) => (leadText
+        ? unnamedIssuesBySentence(`${leadText}. ${body}`, ctx.facts).map((x) => ({ ...x, index: x.index - 1 }))
+        : unnamedIssuesBySentence(body, ctx.facts));
+      const r = pruneSentences(text, kind, (s, i, body) => {
+        const reasons = sentenceDefects(s, text, where, ctx);
+        if (i >= 0) {
+          for (const x of unnamedOf(body).filter((u) => u.index === i)) reasons.push({ where, type: 'asunto_sin_nombre', quote: `«${issueNameOf(ctx.facts, x.n)}»`, severity: 'hard' });
+        }
+        return reasons;
+      }, { editorial: true });
+      for (const x of r.removed) log.push({ action: 'frase_removida', where, text: x.text, reasons: x.reasons });
+      return r.text;
+    }
     const unnamed = unnamedIssuesBySentence(text, ctx.facts);
     const kept: string[] = [];
     for (const [i, s] of splitSentences(text).entries()) {

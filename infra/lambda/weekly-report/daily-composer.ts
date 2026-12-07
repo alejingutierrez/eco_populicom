@@ -10,17 +10,21 @@
  * Nada de este módulo corre con `composer_mode = legacy`.
  */
 import {
+  alignIssueTitles,
   allSamples,
   buildFactPackage,
   buildLintContext,
   buildSustainedLevel,
   commentShare,
   compose,
+  composedIssueNames,
   applyVerifierFindings,
   enforceBodyClaims,
+  enforceEditorial,
   enforceHeadline,
   enforceLevelRules,
   fillDraft,
+  isEditorialDraft,
   loadChannels,
   loadDailySentimentSeries,
   loadEmotions,
@@ -37,6 +41,8 @@ import {
   type ComposerInput,
   type ComposerLlm,
   type Draft,
+  type EditorialText,
+  type Fact,
   type OpenIssuesResult,
   type PgClientLike,
   type SentimentReport,
@@ -236,12 +242,17 @@ export interface StoredEvaluation {
 
 /**
  * Compara la composición guardada con los datos del envío.
- *   - `missing`: no hay, está degradada o es de otra ventana.
- *   - `fresh`: todas las cifras que cita el texto (marcadores `{{id}}` de los
- *     borradores) siguen iguales → se envía tal cual.
- *   - `refreshable`: alguna cambió poco (llegadas tardías) → se re-rellenan los
- *     marcadores con las cifras de ahora y se vuelve a pasar la red de
- *     seguridad (código, sin modelo).
+ *   - `missing`: no hay, está degradada, es de otra ventana o la compuso un
+ *     motor anterior al modo editorial (sin bajada, contexto, atención, asuntos
+ *     ni días pico, y con las cifras en la prosa): se recompone.
+ *   - `fresh`: todas las cifras que cita el texto siguen iguales → se envía tal
+ *     cual. En un correo editorial la prosa no cita cifras: el Diario siempre
+ *     queda aquí, y el Semanal también salvo que su comparación lleve un
+ *     marcador (uno por ítem como máximo).
+ *   - `refreshable`: alguna cambió poco (llegadas tardías) → se re-rellena con
+ *     las cifras de ahora la COMPARACIÓN, que es el único bloque que las cita,
+ *     pasando por las mismas redes por código que aplicó `compose`. El resto
+ *     del texto se envía como se compuso y se verificó.
  *   - `stale`: alguna cambió demasiado o ya no existe → recomponer.
  */
 export function evaluateStoredComposition(
@@ -258,8 +269,35 @@ export function evaluateStoredComposition(
   if (c.window?.startYmd !== window.startYmd || c.window?.endYmd !== window.endYmd) {
     return none(`composición guardada de otra ventana (${c.window?.startYmd}..${c.window?.endYmd})`);
   }
+  if (!isEditorialDraft(c.final)) return none('composición guardada por un motor anterior al modo editorial');
+
+  // El borrador elegido (corrector o redactor, con el titular revertido si la
+  // red lo revirtió), con las MISMAS redes por código que aplicó `compose`
+  // sobre los marcadores: editorial, cuerpo y nivel. Son deterministas.
   const pkg = buildFactPackage(fresh);
-  const used = markerIds([c.draft1Raw, c.draft2Raw]);
+  const samples = (c.samples ?? fresh.samples) as AnnotatedSampleSet;
+  const names = Array.from(new Set([
+    ...(fresh.nameWhitelist ?? []),
+    ...allSamples(samples).flatMap((s) => [s.author, s.source, s.parent?.author]).filter((n): n is string => !!n && /\d/.test(n)),
+  ]));
+  const lintCtx = buildLintContext(pkg, samples, names, { editorial: true });
+  const reverted = (c.safetyNetLog ?? []).some((e) => e.action === 'titular_revertido');
+  const base = (c.draft2Raw ?? c.draft1Raw) as Draft;
+  const picked: Draft = reverted && c.draft1Raw ? { ...base, headline: c.draft1Raw.headline } : base;
+  const edCtx = {
+    pkg,
+    lint: lintCtx,
+    // Los asuntos con los que se compuso, en su orden (de los hechos archivados).
+    issues: composedIssueNames(c.facts).map((name) => ({ name })),
+    openPoints: (c.findings?.open_points ?? []).map((p) => p.what),
+  };
+  const chosen = enforceLevelRules(
+    enforceBodyClaims(enforceEditorial(picked, edCtx).draft, { facts: pkg.facts, scope, editorial: true }).draft,
+    { facts: pkg.facts, sustained: fresh.sustainedLevel?.sustained, editorial: true },
+  ).draft;
+
+  // Cifras que el texto ENVIADO cita: los marcadores que sobreviven a las redes.
+  const used = markerIds(chosen);
   const changed: StoredEvaluation['changed'] = {};
   let stale = false;
   let meaningChanged = false;
@@ -295,31 +333,65 @@ export function evaluateStoredComposition(
   }
   if (Object.keys(changed).length === 0) return { state: 'fresh', final: c.final, changed, reason: 'cifras citadas sin cambios' };
 
-  // Re-relleno por código: el borrador elegido (corrector o redactor, con el
-  // titular revertido si la red lo revirtió) + cifras de ahora + red de seguridad.
-  const reverted = (c.safetyNetLog ?? []).some((e) => e.action === 'titular_revertido');
-  const base = (c.draft2Raw ?? c.draft1Raw) as Draft;
-  const picked: Draft = reverted && c.draft1Raw ? { ...base, headline: c.draft1Raw.headline } : base;
-  // La misma red de nivel que aplicó `compose` (determinista): sin ella el
-  // re-relleno perdería el nivel que el código añadió.
-  // …y la del cuerpo (asunto sin nombrar, dominio sin respaldo, conteo como monto).
-  const chosen = enforceLevelRules(enforceBodyClaims(picked, { facts: pkg.facts, scope }).draft, { facts: pkg.facts, sustained: fresh.sustainedLevel?.sustained }).draft;
-  const samples = (c.samples ?? fresh.samples) as AnnotatedSampleSet;
-  const names = Array.from(new Set([
-    ...(fresh.nameWhitelist ?? []),
-    ...allSamples(samples).flatMap((s) => [s.author, s.source, s.parent?.author]).filter((n): n is string => !!n && /\d/.test(n)),
-  ]));
-  const lintCtx = buildLintContext(pkg, samples, names);
+  // Re-relleno por código: cifras de ahora + red de seguridad + red del titular
+  // + lo que quitó el verificador final al componer (sin esto volverían las
+  // oraciones que las muestras desmentían).
   const filled = fillDraft(chosen, pkg.facts, { keepInvalid: true }).filled;
-  const net = safetyNet(filled, pkg, lintCtx, scope);
-  // La misma red del titular que aplicó `compose` (INT-02): un titular que el
-  // código reemplazó al componer no puede volver con el re-relleno.
-  const hl = enforceHeadline(net.draft, { pkg, scope, agencyNames: [fresh.agency?.name, fresh.agency?.shortName] });
-  // …y lo que quitó el verificador final al componer: sin esto, el re-relleno
-  // devolvería las oraciones que las muestras desmentían.
-  const verified = applyVerifierFindings(hl.draft, c.verifier?.findings ?? []).draft;
-  if (!verified.paragraph.replace(/<[^>]+>/g, '').trim()) verified.paragraph = hl.draft.paragraph;
-  return { state: 'refreshable', final: verified, changed, reason: 'cifras citadas re-rellenadas' };
+  const net = safetyNet(filled, pkg, lintCtx, scope, { paragraphFallback: c.final.paragraph, headlineFallback: c.final.headline });
+  const hl = enforceHeadline(net.draft, { pkg, scope, agencyNames: [fresh.agency?.name, fresh.agency?.shortName], editorial: true });
+  const verified = applyVerifierFindings(hl.draft, c.verifier?.findings ?? [], { editorial: true }).draft;
+  // Solo la comparación cita cifras: es lo único que se toma del re-relleno.
+  const final: Draft = { ...c.final, ...(c.final.comparison ? { comparison: verified.comparison ?? [] } : {}) };
+  return { state: 'refreshable', final, changed, reason: 'cifras de la comparación re-rellenadas' };
+}
+
+/**
+ * Bloques editoriales del motor («Primera plana»), limpios para el render.
+ * `issues` es posicional (una línea por asunto abierto con el que se compuso;
+ * '' donde no hay texto): `toEditorialText` lo alinea con la tabla que se envía.
+ */
+export interface EditorialBlocks {
+  deck: string;
+  context: string;
+  attention: string;
+  issues: string[];
+  peaks: string[];
+}
+
+/** Bloques editoriales de un borrador; `null` si no los trae (texto de un motor anterior). */
+export function draftToEditorialBlocks(d: Draft): EditorialBlocks | null {
+  if (!isEditorialDraft(d)) return null;
+  const str = (x: unknown) => (typeof x === 'string' ? x.trim() : '');
+  return {
+    deck: str(d.deck),
+    context: str(d.context),
+    attention: str(d.attention),
+    // Sin filtrar los vacíos: cada línea conserva el lugar de su asunto.
+    issues: (Array.isArray(d.issues) ? d.issues : []).slice(0, 3).map(str),
+    peaks: (Array.isArray(d.peaks) ? d.peaks : []).map(str).filter(Boolean).slice(0, 3),
+  };
+}
+
+/**
+ * Texto editorial en la forma del render (`interpretation.editorial`).
+ * `issueTitles` queda alineado con `openIssues.issues` (la tabla que se
+ * envía): se busca por el nombre del asunto con el que se compuso, tomado de
+ * los hechos archivados, porque entre la composición anticipada y el envío la
+ * tabla puede cambiar de orden. `null` donde no hay texto.
+ */
+export function toEditorialText(
+  blocks: EditorialBlocks | null | undefined,
+  composedFacts: Record<string, Fact> | null | undefined,
+  openIssues: OpenIssuesResult | null | undefined,
+): EditorialText | null {
+  if (!blocks) return null;
+  return {
+    deck: blocks.deck || null,
+    context: blocks.context || null,
+    attention: blocks.attention || null,
+    issueTitles: alignIssueTitles(blocks.issues, composedIssueNames(composedFacts), openIssues?.issues ?? []),
+    peaks: blocks.peaks,
+  };
 }
 
 /** Texto del motor en la forma del render del diario. El titular va en texto plano (el render lo escapa). */
@@ -328,6 +400,8 @@ export function draftToDailyText(d: Draft): {
   paragraph: string;
   highlights: string[];
   insights: { negative: string[]; neutral: string[]; positive: string[] };
+  /** Bajada, contexto, atención, asuntos y días pico; `null` si el borrador no los trae. */
+  editorial: EditorialBlocks | null;
 } {
   const clean = (xs: unknown): string[] => (Array.isArray(xs) ? xs : []).filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim());
   return {
@@ -339,6 +413,7 @@ export function draftToDailyText(d: Draft): {
       neutral: clean(d.insights?.neutral).slice(0, 2),
       positive: clean(d.insights?.positive).slice(0, 2),
     },
+    editorial: draftToEditorialBlocks(d),
   };
 }
 
@@ -360,5 +435,10 @@ export interface DeliveryRecord {
   contextError?: string | null;
   /** INT-01: cargas del nivel o de los asuntos que fallaron (el correo salió sin ese bloque). */
   interpretationErrors?: string[];
+  /**
+   * Primera plana: los bloques editoriales tal como se le entregaron al render
+   * (con `issueTitles` ya alineado con la tabla de asuntos que se envió).
+   */
+  editorial?: EditorialText | null;
   errors?: string[];
 }

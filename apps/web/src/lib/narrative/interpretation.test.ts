@@ -148,21 +148,32 @@ describe('contexto y reglas para los roles', () => {
   test('el contexto llega a los prompts del diario, el semanal y el overview, antes de las muestras', () => {
     const inp = input({ sustainedLevel: SUSTAINED, openIssues: issues() });
     const pkg = buildFactPackage(inp);
-    for (const id of ['daily', 'weekly', 'overview'] as const) {
+    // La web (overview): el nivel y los asuntos van con sus marcadores y su regla.
+    const web = buildPromptContext(COMPOSER_PROFILES.overview, inp, pkg, EMPTY_SAMPLES);
+    expect(web.header).toMatch(/\{\{level_14_neg_pct\}\} = 65 %/);
+    expect(web.header).toMatch(/ASUNTOS ABIERTOS/);
+    expect(COMPOSER_PROFILES.overview.writerTask).toMatch(/NIVEL Y ASUNTOS/);
+    expect(COMPOSER_PROFILES.overview.qaTask).toMatch(/Nivel sostenido\? SÍ/);
+    expect(COMPOSER_PROFILES.overview.correctorTask).toMatch(/direccion_sin_nivel/);
+    // Los correos («Primera plana», motor 2.0.0): reciben el veredicto del nivel y la
+    // lista de asuntos, pero no las cifras ni la orden de escribir el nivel.
+    for (const id of ['daily', 'weekly'] as const) {
       const ctx = buildPromptContext(COMPOSER_PROFILES[id], inp, pkg, EMPTY_SAMPLES);
-      expect(ctx.header).toMatch(/\{\{level_14_neg_pct\}\} = 65 %/);
+      expect(ctx.header).toMatch(/¿Nivel sostenido\? SÍ/);
       expect(ctx.header).toMatch(/ASUNTOS ABIERTOS/);
-      expect(COMPOSER_PROFILES[id].writerTask).toMatch(/NIVEL Y ASUNTOS/);
+      expect(ctx.header).not.toMatch(/level_14_neg_pct|issue_1_days_open/);
+      expect(COMPOSER_PROFILES[id].writerTask).not.toMatch(/NIVEL Y ASUNTOS|level_14_neg_pct/);
       expect(COMPOSER_PROFILES[id].qaTask).toMatch(/Nivel sostenido\? SÍ/);
-      expect(COMPOSER_PROFILES[id].correctorTask).toMatch(/direccion_sin_nivel/);
+      expect(COMPOSER_PROFILES[id].correctorTask).toMatch(/mejora_con_nivel_sostenido/);
+      expect(COMPOSER_PROFILES[id].correctorTask).not.toMatch(/direccion_sin_nivel/);
     }
     // Los perfiles que no llevan la regla no cambian.
     expect(COMPOSER_PROFILES.light.writerTask).not.toMatch(/NIVEL Y ASUNTOS/);
   });
 
   test('las versiones del motor y de los prompts subieron', () => {
-    expect(COMPOSER_VERSION).toBe('composer-1.4.0');
-    expect(COMPOSER_PROMPT_VERSION).toBe('composer-prompts-v1.6');
+    expect(COMPOSER_VERSION).toBe('composer-2.0.0');
+    expect(COMPOSER_PROMPT_VERSION).toBe('composer-prompts-v2.0');
   });
 });
 
@@ -236,6 +247,10 @@ describe('directionLevelDefects', () => {
 // ------------------------------------------------------------------ orquestación
 
 describe('compose con nivel y asuntos', () => {
+  // La regla «variación con su nivel» (INT-01) vive en los perfiles de la web. Los
+  // correos (`daily`, `weekly`) son editoriales desde el motor 2.0.0: ahí la
+  // variación se quita en vez de recibir el nivel (packages/shared: editorial.test.ts).
+  const PROFILE = 'overview' as const;
   const FINDINGS = { threads: [], week: { negative: [], neutral: [], positive: [] } };
   const BAD: Draft = {
     headline: 'Coccoloba demandó a la secretaria por los contratos',
@@ -256,19 +271,19 @@ describe('compose con nivel y asuntos', () => {
 
   test('una variación sin nivel manda el borrador al corrector, que la arregla', async () => {
     const { llm, calls } = mock({ analyst: () => FINDINGS, writer: () => BAD, qa: () => ({ defects: [] }), corrector: () => GOOD });
-    const r = await compose('daily', inp(), { llm, ...fast });
-    expect(calls.map((c) => c.role)).toEqual(['analyst', 'writer', 'qa', 'corrector', 'verifier']);
+    const r = await compose(PROFILE, inp(), { llm, ...fast });
+    expect(calls.map((c) => c.role)).toEqual(['analyst', 'writer', 'qa', 'corrector']);
     expect(r.composition.qa.code).toEqual([{ where: 'párrafo', type: 'direccion_sin_nivel', quote: '{{day_delta_pct}}', severity: 'soft' }]);
     expect(calls[3].user).toMatch(/direccion_sin_nivel/);
     expect(r.final.paragraph).toBe('El volumen del día bajó 47 % respecto al jueves; a 14 días el 65 % de las menciones es negativo y a 28 días el 65 %. El asunto de los contratos de ADSEF lleva 26 días abierto.');
     expect(r.composition.warnings).toEqual([]);
     expect(r.composition.residualCodeProblems).toEqual([]);
-    expect(r.composition.composerVersion).toBe('composer-1.4.0');
+    expect(r.composition.composerVersion).toBe('composer-2.0.0');
   });
 
   test('si el corrector no lo arregla, el código añade el nivel y lo deja archivado', async () => {
     const { llm } = mock({ analyst: () => FINDINGS, writer: () => BAD, qa: () => ({ defects: [] }), corrector: () => BAD });
-    const r = await compose('daily', inp(), { llm, ...fast });
+    const r = await compose(PROFILE, inp(), { llm, ...fast });
     expect(r.final.paragraph).toBe('El volumen del día bajó 47 % respecto al jueves. A 14 días el 65 % de las menciones es negativo y a 28 días el 65 %.');
     expect(r.composition.warnings).toEqual([]);
     expect(r.composition.residualCodeProblems).toEqual([]);
@@ -284,7 +299,7 @@ describe('compose con nivel y asuntos', () => {
   test('si el corrector deja una frase de calma con nivel sostenido, el código la quita', async () => {
     const calm: Draft = { ...GOOD, paragraph: `${GOOD.paragraph} La conversación va bajando.` };
     const { llm } = mock({ analyst: () => FINDINGS, writer: () => calm, qa: () => ({ defects: [] }), corrector: () => calm });
-    const r = await compose('daily', inp(), { llm, ...fast });
+    const r = await compose(PROFILE, inp(), { llm, ...fast });
     expect(r.final.paragraph).not.toMatch(/va bajando/);
     expect(r.final.paragraph).toMatch(/a 14 días el 65 %/);
     expect(r.composition.warnings).toEqual([]);
@@ -293,8 +308,8 @@ describe('compose con nivel y asuntos', () => {
 
   test('con el nivel desde el primer borrador no corre el corrector', async () => {
     const { llm, calls } = mock({ analyst: () => FINDINGS, writer: () => GOOD, qa: () => ({ defects: [] }) });
-    const r = await compose('daily', inp(), { llm, ...fast });
-    expect(calls.map((c) => c.role)).toEqual(['analyst', 'writer', 'qa', 'verifier']);
+    const r = await compose(PROFILE, inp(), { llm, ...fast });
+    expect(calls.map((c) => c.role)).toEqual(['analyst', 'writer', 'qa']);
     expect(r.composition.correctorRan).toBe(false);
   });
 });
@@ -436,29 +451,35 @@ describe('Diario y Semanal con los bloques', () => {
     insights: { negative: ['Carmelo Ríos pidió la renuncia de la secretaria.'], neutral: [], positive: [] },
     dailySummary: { label: 'Resumen del día · 23 oct', headline: 'Coccoloba demandó a la secretaria', paragraph: 'Texto.', highlights: [] },
   };
-  const labels = (html: string) => Array.from(html.matchAll(/>(\d\d) · (\p{L}[^<·]+)/gu), (m) => `${m[1]} ${m[2].trim()}`);
+  // Cromo «Primera plana» (dic 2026): el antetítulo y las cabezas de sección, en
+  // orden de aparición (son los rótulos en versalitas, ya en mayúsculas).
+  const heads = (html: string) => Array.from(html.matchAll(/letter-spacing:0\.16em;[^>]*>([^<]+)<\/div>/g), (m) => m[1]);
 
-  test('Diario sin interpretación: la numeración y las secciones de siempre', () => {
+  test('Diario sin interpretación: titular, lo que se dijo y cifras; sin los bloques de INT-01', () => {
     const html = renderDailyReportHtml(DAILY);
-    expect(labels(html)).toEqual(['01 Resumen del día', '02 Tendencia día a día', '03 Insights', '04 Tópicos']);
-    expect(html).not.toMatch(/Asuntos abiertos|Nivel de negatividad/);
+    expect(heads(html)).toEqual(['AYER · 23 OCT', 'LO QUE SE DIJO EN LA SEMANA', 'LA SEMANA EN CIFRAS']);
+    expect(html).not.toMatch(/ASUNTOS ABIERTOS|Nivel de negatividad/);
   });
 
-  test('Diario con el motor: nivel bajo las lecturas y asuntos tras el resumen', () => {
+  test('Diario con el motor: asuntos tras el resumen y nivel junto a las cifras', () => {
     const html = renderDailyReportHtml({ ...DAILY, interpretation: { insightsWindowLabel: 'últimos 7 días', methodologyNote: 'Nota base.', sustainedLevel: SUSTAINED, openIssues: issues() } });
-    expect(labels(html)).toEqual(['01 Resumen del día', '02 Asuntos abiertos', '03 Tendencia día a día', '04 Insights', '05 Tópicos']);
-    // El nivel queda entre las lecturas y el reparto, que son los dos grupos de variaciones.
-    const iLevel = html.indexOf('Nivel de negatividad'), iDist = html.indexOf('Menciones · 7 días vs 7 previos'), iSummary = html.indexOf('01 · Resumen del día');
-    expect(iLevel).toBeGreaterThan(0);
-    expect(iLevel).toBeLessThan(iDist);
-    expect(iDist).toBeLessThan(iSummary);
+    expect(heads(html)).toEqual(['AYER · 23 OCT', 'ISSUE TREE · ASUNTOS ABIERTOS', 'LO QUE SE DIJO EN LA SEMANA', 'LA SEMANA EN CIFRAS']);
+    // El nivel va en el bloque de cifras, junto a las variaciones, para que una baja no se lea sola.
+    const iFigures = html.indexOf('LA SEMANA EN CIFRAS'), iLevel = html.indexOf('Nivel de negatividad'), iCta = html.indexOf('ABRIR EL DASHBOARD');
+    expect(iLevel).toBeGreaterThan(iFigures);
+    expect(iLevel).toBeLessThan(iCta);
+    expect(html).toMatch(/Nivel de negatividad: <strong style="color:#9B1C12;">65%<\/strong> en 14 días/);
+    // El asunto con sus líneas de dato: días abierto, etapa con sus dos cifras y % de negativas, y la voz.
+    expect(html).toMatch(/26 días abierto · desde el 28 sep/);
+    expect(html).toMatch(/sube · 290 en 7 días · 89 en los 7 previos · 73% negativas/);
+    expect(html).toMatch(/Voz principal: Jay Fonseca · 39% de las interacciones · 87 voces/);
     expect(html).toMatch(/Nota base\. El nivel de negatividad es/);
   });
 
   test('Diario con el motor pero sin datos de INT-01 (carga fallida): sale sin los bloques', () => {
     const html = renderDailyReportHtml({ ...DAILY, interpretation: { methodologyNote: 'Nota base.', sustainedLevel: null, openIssues: null } });
-    expect(labels(html)).toEqual(['01 Resumen del día', '02 Tendencia día a día', '03 Insights', '04 Tópicos']);
-    expect(html).not.toMatch(/Asuntos abiertos|Nivel de negatividad/);
+    expect(heads(html)).toEqual(['AYER · 23 OCT', 'LO QUE SE DIJO EN LA SEMANA', 'LA SEMANA EN CIFRAS']);
+    expect(html).not.toMatch(/ASUNTOS ABIERTOS|Nivel de negatividad/);
   });
 
   const wd = (c: number, p: number) => formatDelta(c, p, { kind: 'percent', decimals: 0 });
@@ -475,16 +496,18 @@ describe('Diario y Semanal con los bloques', () => {
 
   test('Semanal sin interpretación: sin bloques nuevos', () => {
     const html = renderWeeklySummaryHtml(WEEKLY);
-    expect(html).not.toMatch(/Asuntos abiertos|Nivel de negatividad/);
-    expect(labels(html).slice(0, 2)).toEqual(['01 La semana en un vistazo', '02 Semana vs semana']);
+    expect(html).not.toMatch(/ASUNTOS ABIERTOS|Nivel de negatividad/);
+    expect(heads(html)).toEqual(['LA SEMANA', 'QUÉ CAMBIÓ FRENTE A LA SEMANA ANTERIOR', 'LA SEMANA EN CIFRAS']);
   });
 
-  test('Semanal con el motor: asuntos tras el vistazo y nivel bajo la tabla de comparación', () => {
+  test('Semanal con el motor: asuntos tras el párrafo y nivel bajo la tabla de comparación', () => {
     const html = renderWeeklySummaryHtml({ ...WEEKLY, interpretation: { windowLabel: '17 – 23 oct 2026', sustainedLevel: SUSTAINED, openIssues: issues() } });
-    expect(labels(html).slice(0, 3)).toEqual(['01 La semana en un vistazo', '02 Asuntos abiertos', '03 Semana vs semana']);
-    const iTable = html.indexOf('03 · Semana vs semana'), iLevel = html.indexOf('Nivel de negatividad', iTable), iNext = html.indexOf('04 ·');
+    expect(heads(html)).toEqual(['LA SEMANA', 'ISSUE TREE · ASUNTOS ABIERTOS', 'QUÉ CAMBIÓ FRENTE A LA SEMANA ANTERIOR', 'LA SEMANA EN CIFRAS']);
+    // El nivel va bajo la tabla «semana contra semana», antes de los tópicos.
+    const iTable = html.indexOf('>Esta semana</td>'), iLevel = html.indexOf('Nivel de negatividad', iTable), iTopics = html.indexOf('Sin menciones clasificadas por tópico');
+    expect(iTable).toBeGreaterThan(html.indexOf('LA SEMANA EN CIFRAS'));
     expect(iLevel).toBeGreaterThan(iTable);
-    expect(iLevel).toBeLessThan(iNext);
+    expect(iLevel).toBeLessThan(iTopics);
     expect(html).toMatch(/26 días abierto/);
   });
 });

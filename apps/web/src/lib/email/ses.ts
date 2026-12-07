@@ -15,7 +15,7 @@
 import { log } from '@/lib/log';
 
 export const EMAIL_FROM = process.env.ECO_EMAIL_FROM || 'alerts@citizenecho.com';
-export const EMAIL_FROM_NAME = process.env.ECO_EMAIL_FROM_NAME || 'ECO Radar';
+export const EMAIL_FROM_NAME = process.env.ECO_EMAIL_FROM_NAME || 'Radar by Citizen Echo';
 export const EMAIL_REPLY_TO = process.env.ECO_EMAIL_REPLY_TO || 'agutierrez@populicom.com';
 /** Base pública del panel — CTAs y assets de los correos. */
 export const APP_BASE_URL = (process.env.ECO_APP_BASE_URL || 'https://citizenecho.com').replace(/\/$/, '');

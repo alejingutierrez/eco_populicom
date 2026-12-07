@@ -32,7 +32,10 @@ import {
 import { AGENCY_OWN_AUTHORS } from '../lib/mention-kind';
 import type { Queryable } from '../lib/parent-resolver';
 import { createPgComposerDataAccess, loadComposerSamples, MAIL_UNIVERSE, MAX_SAMPLES_PER_GROUP, namesWithDigits, type ParentResolutionStats } from './composer-data';
-import { loadInterpretationData, REPORT_TIMEZONE, trimGroups, type DailyComposeAgency, type DailyComposeWindow, type InterpretationData } from './daily-composer';
+import {
+  draftToEditorialBlocks, loadInterpretationData, REPORT_TIMEZONE, trimGroups,
+  type DailyComposeAgency, type DailyComposeWindow, type EditorialBlocks, type InterpretationData,
+} from './daily-composer';
 
 /** Cambio mínimo (menciones) para que un tópico cuente como «sube», «baja», «nuevo» o «sin menciones». */
 export const MIN_TOPIC_MOVE = 3;
@@ -228,22 +231,29 @@ function movesLine(prefix: string, list: TopicMove[], idOf: (i: number) => strin
   return list.map((m, i) => `${idOf(i)} «${m.topic}»`).join(', ') || prefix;
 }
 
-/** Contexto en texto para el motor (sin cifras propias: las cifras van por marcador). */
+/**
+ * Contexto en texto para el motor (sin cifras propias).
+ *
+ * «Primera plana» (dic 2026): el semanal ya no escribe los totales, las
+ * variaciones ni los indicadores (los muestra en sus tarjetas). Este contexto
+ * le dice al redactor para qué sirven esos hechos y, sobre todo, qué tópicos
+ * aparecieron, siguieron o dejaron de aparecer frente a la semana previa, que
+ * es de lo que habla el bloque «Qué cambió» (`comparison`).
+ */
 export function weeklyExtraContext(opts: { hasComments: boolean; moves: TopicMoves }): string {
   const m = opts.moves;
   const lines = [
-    'Correo SEMANAL comparativo: la semana cerrada contra la semana previa (las dos de siete días calendario).',
-    'INDICADORES COMPUESTOS: cítalos solo con sus marcadores ind_* (son números en la escala del correo: Riesgo de crisis y Polarización en %, Sentimiento neto con signo, Salud de marca sobre diez). No uses palabras de nivel como alerta, sano, crítico o débil: el correo muestra números. Si un indicador cambió poco o nada, no lo presentes como un cambio. No expliques por qué cambió un indicador ni digas que un cambio «refleja» algo, salvo que un hecho lo diga.',
-    'VARIACIONES: week_*_delta_abs, week_*_delta_pct, ind_*_delta, *_rise y *_drop NO llevan signo: la dirección está en su etiqueta y la dice el verbo («bajó {{week_total_delta_pct}}», «{{week_neg_delta_abs}} negativas más»). Nunca pongas un signo + o − delante de un marcador.',
-    'TÓPICOS: la tabla del correo cuenta cada mención (también las de pertinencia baja) en su tópico principal, así que los tópicos no suman los totales de menciones. Un tópico de topic_new_* no tuvo menciones la semana previa: es nuevo SOLO en esta comparación de dos semanas, no digas que «apareció por primera vez».',
+    'Correo SEMANAL: la semana cerrada, con la semana previa como referencia (las dos de siete días calendario).',
+    'TOTALES E INDICADORES: el correo muestra en sus tarjetas los totales de las dos semanas, sus variaciones y los indicadores compuestos (los hechos week_*, prev_week_* e ind_*). No los escribas ni los compares en el texto, y no expliques por qué cambió un indicador.',
+    'TÓPICOS: dicen qué temas aparecieron, siguieron o dejaron de aparecer frente a la semana previa. De eso habla el bloque comparison, contando el hecho que lo explica según las muestras. Un tópico de topic_new_* no tuvo menciones la semana previa: es nuevo SOLO en esta comparación de dos semanas, no digas que «apareció por primera vez».',
     `Tópicos que SUBEN al menos tres menciones (${COUNT_WORDS[m.up.length] ?? m.up.length}): ${movesLine('ninguno', m.up, (i) => `topic_up_${i + 1}`)}.`,
     `Tópicos que BAJAN al menos tres menciones (${COUNT_WORDS[m.down.length] ?? m.down.length}): ${movesLine('ninguno', m.down, (i) => `topic_down_${i + 1}`)}.`,
     `Tópicos SIN menciones la semana previa: ${movesLine('ninguno', m.fresh, (i) => `topic_new_${i + 1}`)}. Tópicos SIN menciones esta semana: ${movesLine('ninguno', m.gone, (i) => `topic_gone_${i + 1}_prev`)}.`,
     'Con varias subidas o bajadas, no digas que un tópico fue «el único» en subir o bajar; las listas están limitadas a las tres más grandes.',
-    'RANKINGS: no hay hechos de interacciones por publicación. No digas que una publicación o un tema «marcó», «lideró» o «dominó» la semana, ni que fue «la de más reacciones» o «lo más comentado», salvo que un hecho lo respalde (topic_1 es el tópico con más menciones; peak_total, el día con más menciones).',
+    'RANKINGS: no hay hechos de interacciones por publicación. No digas que una publicación o un tema «marcó», «lideró» o «dominó» la semana, ni que fue «la de más reacciones» o «lo más comentado».',
   ];
   if (opts.hasComments) {
-    lines.push('COMPOSICIÓN: comment_share_week y comment_share_prev_week dicen qué parte de las menciones son comentarios de usuarios en publicaciones de redes de la agencia. Si cambió mucho, dilo en la comparación: los totales no comparan el mismo tipo de conversación.');
+    lines.push('COMPOSICIÓN: parte de las menciones son comentarios de usuarios en publicaciones de redes de la agencia (hechos comment_share_week y comment_share_prev_week; el correo lo dice en una nota). No lo cuantifiques en el texto.');
   } else {
     lines.push('COMPOSICIÓN: no hubo comentarios en publicaciones de redes de la agencia en ninguna de las dos semanas; no hables de comentarios en redes propias.');
   }
@@ -355,6 +365,8 @@ export function draftToWeeklyText(d: Draft): {
   highlights: string[];
   comparison: string[];
   insights: { negative: string[]; neutral: string[]; positive: string[] };
+  /** Bajada, contexto, atención, asuntos y días pico; `null` si el borrador no los trae. */
+  editorial: EditorialBlocks | null;
 } {
   const clean = (xs: unknown): string[] => (Array.isArray(xs) ? xs : []).filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim());
   return {
@@ -367,5 +379,6 @@ export function draftToWeeklyText(d: Draft): {
       neutral: clean(d.insights?.neutral).slice(0, 2),
       positive: clean(d.insights?.positive).slice(0, 2),
     },
+    editorial: draftToEditorialBlocks(d),
   };
 }

@@ -23,6 +23,7 @@
 
 import type { DeltaDisplay, MetricTone } from '../format/metrics-display';
 import { EMAIL_KIND_META, esc, type EmailKind } from './chrome';
+import { RADAR_BRAND } from './frontpage';
 
 // ------------------------------------------------------------
 // Tokens — hex sólidos (var(--*) no resuelve en clientes de correo)
@@ -448,8 +449,8 @@ export interface InstrumentDocumentOpts {
 
 /**
  * Esqueleto estándar: página gris, contenedor blanco de 600 px sin esquinas
- * redondeadas, encabezado «ECO Radar» + etiqueta de tipo cerrado por un
- * filete grafito, contenido, y el pie FUERA del contenedor.
+ * redondeadas, encabezado «Radar by Citizen Echo» + etiqueta de tipo cerrado
+ * por un filete grafito, contenido, y el pie FUERA del contenedor.
  */
 export function instrumentDocument(opts: InstrumentDocumentOpts): string {
   const meta = EMAIL_KIND_META[opts.kind];
@@ -539,7 +540,7 @@ export function instrumentDocument(opts: InstrumentDocumentOpts): string {
             <td class="px-32" style="padding:28px 32px 24px 32px;border-bottom:1px solid ${T.rule};">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
-                  <td align="left" valign="middle" style="font-family:${FONT_SANS};font-size:15px;font-weight:600;color:${T.ink};">ECO Radar</td>
+                  <td align="left" valign="middle" style="font-family:${FONT_SANS};font-size:15px;font-weight:600;color:${T.ink};">${esc(RADAR_BRAND.full)}</td>
                   <td align="right" valign="middle"><span style="${tag.style}">${esc(opts.tagText ?? tag.text)}</span></td>
                 </tr>
               </table>
@@ -556,7 +557,7 @@ export function instrumentDocument(opts: InstrumentDocumentOpts): string {
         <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" class="container" style="width:600px;max-width:600px;">
           <tr>
             <td class="px-32" style="padding:16px 32px 8px 32px;font-size:12px;line-height:1.5;color:${T.text2};">
-              <div style="font-family:${FONT_MONO};">ECO Radar · IDEA · ${esc(meta.subjectTag)}</div>
+              <div style="font-family:${FONT_MONO};">${esc(RADAR_BRAND.full)} · ${esc(meta.subjectTag)}</div>
               <div style="margin-top:6px;">${esc(meta.footerNote)}</div>
             </td>
           </tr>

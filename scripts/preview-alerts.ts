@@ -1,7 +1,10 @@
 /**
- * Preview local del template de ALERTA simple en sus dos variantes:
- *  - alerta de regla por mención (eco-alerts): sentimiento negativo + mención
- *  - alerta de umbral de métrica (eco-metrics-calculator): Crisis Score
+ * Preview local del template de ALERTA simple («Primera plana», dic 2026) en
+ * sus dos variantes:
+ *  - alerta de regla sobre una mención (eco-alerts): el titular es el hecho de
+ *    la mención y el nombre de la regla pasa a ser un dato.
+ *  - alerta de umbral de métrica (eco-metrics-calculator): titular con la
+ *    cifra, franja de cifras y medidor contra el umbral.
  *
  * Uso: tsx scripts/preview-alerts.ts
  *      → escribe apps/web/public/emails/alert-rule-preview.html
@@ -12,40 +15,47 @@ import { renderSimpleAlertHtml } from '../packages/shared/src/email/render-simpl
 import { formatMetric } from '../packages/shared/src/format/metrics-display.ts';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { SAMPLE_AGENCY, mockImage } from './lib/preview-sample.ts';
 
 const repoRoot = join(__dirname, '..');
 const outDir = join(repoRoot, 'apps', 'web', 'public', 'emails');
-const MOCK_IMAGE = `data:image/svg+xml;utf8,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="1004" height="440"><rect width="100%" height="100%" fill="#D5D8DC"/><text x="50%" y="50%" font-family="Helvetica" font-size="32" fill="#5A616B" text-anchor="middle">Imagen adjunta de la mención</text></svg>',
-)}`;
 
 // ------------------------------------------------------------
-// Variante 1 — alerta de regla por mención (negative_sentiment)
+// Variante 1 — alerta de regla sobre una mención (proporción negativa)
 // ------------------------------------------------------------
+// Como la arma eco-alerts: `summary` es el resumen de la mención (su primera
+// oración es el titular y el resto, la bajada) y `leadHtml` dice por qué
+// saltó la regla.
 
 const ruleAlertHtml = renderSimpleAlertHtml({
-  agencyName: 'Departamento de Desarrollo Económico y Comercio',
-  agencyShortName: 'DDEC',
-  ruleName: 'Mención negativa de pertinencia alta',
-  detectedAtLabel: '7 jul, 9:42 a.m. AST',
+  agencyName: SAMPLE_AGENCY.agencyName,
+  agencyShortName: SAMPLE_AGENCY.agencyShortName,
+  ruleName: 'Negativa de pertinencia alta',
+  detectedAtLabel: '4 dic, 10:12 a.m. AST',
+  summary:
+    'Abogada dice en Radio Isla que el comité de transición de LUMA pudo incumplir la Ley 29-2009. La licenciada Anibelle Sloan planteó que el comité que nombró la gobernadora es distinto al que establece la ley de alianzas público-privadas.',
   leadHtml:
-    'Usuario reporta que el portal de trámites en línea rechaza la documentación de renovación de incentivos por tercera vez consecutiva, sin canal de soporte que responda.',
+    'En las últimas <strong>6 horas</strong>, <strong>9 de 24</strong> menciones fueron negativas (<strong>38%</strong>), sobre el umbral configurado de 30%. Esta es la más reciente.',
   facts: [
+    { label: 'Proporción negativa', value: '38%', tone: 'neg', mono: true },
+    { label: 'Umbral configurado', value: '≥ 30%', mono: true },
+    { label: 'Ventana', value: '6 h', mono: true },
     { label: 'Sentimiento', value: 'Negativo', tone: 'neg', swatch: true },
-    { label: 'Tópicos', value: 'Permisos / Reforma, Incentivos Económicos' },
-    { label: 'Emociones', value: 'frustración · enojo' },
+    { label: 'Tópicos', value: 'Energía y Agua' },
+    { label: 'Emociones', value: 'preocupación · desconfianza' },
   ],
   mention: {
-    sourceLabel: 'X / Twitter',
+    sourceLabel: 'Radio Isla',
+    networkLabel: 'Instagram',
     title: null,
     snippet:
-      'Tercera vez que el portal del DDEC me bota los documentos de renovación. Llamé al número de ayuda y nadie contesta. ¿Alguien más con este problema? #incentivos',
-    url: 'https://x.com/example/status/123',
-    publishedAtLabel: '7 jul, 9:38 a.m. AST',
+      'La licenciada Anibelle Sloan advirtió que la gobernadora Jenniffer González pudo incumplir la Ley 29-2009 al nombrar un Comité de Transición Energética distinto al que establece la legislación de alianzas público-privadas…',
+    url: 'https://www.instagram.com/p/ejemplo',
+    publishedAtLabel: '4 dic, 9:58 a.m. AST',
     // En producción: la imagen adjunta del post (resolved_image_url).
-    imageUrl: MOCK_IMAGE,
+    imageUrl: mockImage(144, 144, 'foto'),
   },
-  dashboardUrl: 'https://citizenecho.com/dashboard?agency=ddecpr',
+  dashboardUrl: `https://citizenecho.com/dashboard?agency=${SAMPLE_AGENCY.slug}`,
 });
 
 const rulePath = join(outDir, 'alert-rule-preview.html');
@@ -53,8 +63,10 @@ writeFileSync(rulePath, ruleAlertHtml, 'utf8');
 console.log(`Preview escrito: ${rulePath}`);
 
 // ------------------------------------------------------------
-// Variante 2 — alerta de umbral de métrica (Crisis Score ≥ 40%)
+// Variante 2 — alerta de umbral de métrica (indicador de crisis ≥ 40%)
 // ------------------------------------------------------------
+// Con el nombre largo del DDEC, para ver la franja de edición con una agencia
+// que no cabe en una línea.
 
 const crisisVal = formatMetric('crisis', 0.47).value ?? '—';
 const crisisThr = formatMetric('crisis', 0.40).value ?? '—';
@@ -62,14 +74,15 @@ const crisisThr = formatMetric('crisis', 0.40).value ?? '—';
 const metricAlertHtml = renderSimpleAlertHtml({
   agencyName: 'Departamento de Desarrollo Económico y Comercio',
   agencyShortName: 'DDEC',
-  ruleName: 'Crisis Score sobre umbral',
+  ruleName: 'Indicador de crisis sobre el umbral',
   variant: 'metric',
-  detectedAtLabel: '7 jul, 6:10 a.m. AST',
+  detectedAtLabel: '7 dic, 6:10 a.m. AST',
   leadHtml:
-    `La métrica <strong>Crisis Score</strong> alcanzó <strong>${crisisVal}</strong> en la evaluación diaria del 7 jul, cruzando el umbral configurado (≥ ${crisisThr}).`,
+    `La métrica <strong>Indicador de crisis</strong> alcanzó <strong>${crisisVal}</strong> en la evaluación diaria del 7 dic, cruzando el umbral configurado (≥ ${crisisThr}).`,
+  metric: { key: 'crisis', label: 'Indicador de crisis', valueLabel: crisisVal, thresholdLabel: crisisThr, comparator: 'gte' },
   gauge: {
     valueLabel: crisisVal,
-    caption: `Crisis Score · umbral ≥ ${crisisThr}`,
+    caption: `Indicador de crisis · umbral ≥ ${crisisThr}`,
     fraction: 0.47,
     thresholdFraction: 0.40,
     scaleStart: '0%',
@@ -77,10 +90,10 @@ const metricAlertHtml = renderSimpleAlertHtml({
     thresholdLabel: `umbral ${crisisThr}`,
   },
   facts: [
-    { label: 'Métrica', value: 'Crisis Score' },
+    { label: 'Métrica', value: 'Indicador de crisis' },
     { label: 'Valor actual', value: crisisVal, tone: 'warn', mono: true },
     { label: 'Umbral configurado', value: `≥ ${crisisThr}`, mono: true },
-    { label: 'Día evaluado', value: '7 jul', mono: true },
+    { label: 'Día evaluado', value: '7 dic', mono: true },
   ],
   dashboardUrl: 'https://citizenecho.com/dashboard?agency=ddecpr',
 });

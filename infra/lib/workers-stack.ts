@@ -317,7 +317,7 @@ export class WorkersStack extends cdk.Stack {
         BEDROCK_MODEL_ID: 'us.anthropic.claude-opus-4-6-v1',
         BEDROCK_FALLBACK_MODEL_ID: 'us.anthropic.claude-sonnet-4-6',
         SES_FROM_EMAIL: 'agutierrez@populicom.com',
-        SES_FROM_NAME: 'ECO Radar',
+        SES_FROM_NAME: 'Radar by Citizen Echo',
         DASHBOARD_BASE_URL: DASHBOARD_BASE_URL,
         // COR-02: la foto principal del correo de crisis se sirve desde
         // nuestra copia (`/media/<clave>`), como las imágenes de redes.
@@ -440,7 +440,7 @@ export class WorkersStack extends cdk.Stack {
         BEDROCK_MODEL_ID: 'us.anthropic.claude-opus-4-6-v1',
         BEDROCK_FALLBACK_MODEL_ID: 'us.anthropic.claude-sonnet-4-6',
         SES_FROM_EMAIL: 'agutierrez@populicom.com',
-        SES_FROM_NAME: 'ECO Radar',
+        SES_FROM_NAME: 'Radar by Citizen Echo',
         REPORT_RECIPIENTS: 'agutierrez@populicom.com',
         AGENCY_SLUG: 'ddecpr',
         DASHBOARD_BASE_URL: DASHBOARD_BASE_URL,
