@@ -15,6 +15,7 @@
 import { composeSubject, toSendLogArchive, type ComposerArchiveSink, type Composition } from './archive';
 import { buildPromptContext } from './context';
 import { bodyClaimDefects, enforceBodyClaims } from './body-check';
+import { scrubAbsences } from './absence-scrub';
 import { editorialDefects, editorialIssues, enforceEditorial, fitIssueSlots, type EditorialCheckContext } from './editorial';
 import { buildFactPackage, type FactPackage } from './facts';
 import { enforceHeadline, hardHeadlineDefects, headlineDefects } from './headline-check';
@@ -356,6 +357,9 @@ export async function compose(
     const levelLeft = sentRaw ? directionLevelDefects(sentRaw, levelCtx) : [];
     warnings = [...lintFinal.filter((d) => d.severity === 'soft'), ...levelLeft, ...headlineWarnings];
     if (edCtx) {
+      // Última red: ninguna oración de ausencia («no consta…») llega al correo.
+      const scrubbed = scrubAbsences(final);
+      if (scrubbed.removed.length) final = scrubbed.draft;
       // Primera plana: tras `enforceEditorial` no queda ningún defecto editorial
       // duro. Se comprueba sobre el borrador con marcadores que se envió (ahí se
       // ve un marcador fuera de sitio) y sobre el texto final. Los avisos de
