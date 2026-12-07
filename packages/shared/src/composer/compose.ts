@@ -3,12 +3,20 @@
  * QA código + QA agente → corrector (solo si hay defectos) → red de seguridad
  * → archivo. Port de `run` del prototipo (agents.py).
  *
+ * Perfiles editoriales (`shape.editorial`: los correos `daily` y `weekly`,
+ * «Primera plana», motor 2.0.0): el borrador trae además bajada, contexto,
+ * atención, asuntos y días pico, y la prosa no lleva cifras. Las mismas etapas
+ * corren con las reglas de `./editorial`; un perfil sin la bandera pasa por
+ * exactamente el mismo código de antes.
+ *
  * `compose` NUNCA lanza: ante cualquier fallo devuelve un texto (en el peor
  * caso, titular y párrafo deterministas) y el registro del error.
  */
 import { composeSubject, toSendLogArchive, type ComposerArchiveSink, type Composition } from './archive';
 import { buildPromptContext } from './context';
 import { bodyClaimDefects, enforceBodyClaims } from './body-check';
+import { scrubAbsences } from './absence-scrub';
+import { editorialDefects, editorialIssues, enforceEditorial, fitIssueSlots, type EditorialCheckContext } from './editorial';
 import { buildFactPackage, type FactPackage } from './facts';
 import { enforceHeadline, hardHeadlineDefects, headlineDefects } from './headline-check';
 import { directionLevelDefects, enforceLevelRules } from './interpretation';
@@ -21,7 +29,7 @@ import { runCorrector } from './roles/corrector';
 import { runQa } from './roles/qa';
 import { runVerifier } from './roles/verifier';
 import { runWriter } from './roles/writer';
-import { deterministicHeadline, deterministicParagraph, safetyNet, type SafetyNetLogEntry } from './safety-net';
+import { deterministicHeadline, deterministicParagraph, pruneSentences, safetyNet, type SafetyNetLogEntry } from './safety-net';
 import type { CodeDefect, ComposerInput, ComposerLlm, Draft, Findings, QaDefect, RoleModels } from './types';
 import { applyVerifierFindings, type VerifierFinding } from './verifier';
 import { VETOED_VERSION } from './vetoed';
@@ -79,7 +87,19 @@ function emptyDraft(profile: ComposerProfile, headline: string, paragraph: strin
   if (profile.shape.insights) d.insights = { negative: [], neutral: [], positive: [] };
   if (profile.shape.comparison) d.comparison = [];
   if (profile.shape.sections?.length) d.sections = Object.fromEntries(profile.shape.sections.map((k) => [k, { narrative: '', points: [] }]));
+  if (profile.shape.editorial) { d.deck = ''; d.context = ''; d.attention = ''; d.issues = []; d.peaks = []; }
   return d;
+}
+
+/** Sin repetidos: el mismo defecto visto en el borrador con marcadores y en el rellenado cuenta una vez. */
+function uniqueDefects(list: CodeDefect[]): CodeDefect[] {
+  const seen = new Set<string>();
+  return list.filter((d) => {
+    const k = `${d.where}|${d.type}|${d.quote}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 /** `getProfile` sin lanzar: null si el id no existe o el objeto no tiene forma de perfil. */
@@ -137,19 +157,30 @@ export async function compose(
   let headlineWarnings: CodeDefect[] = [];
   let verifier: { ran: boolean; findings: VerifierFinding[]; unapplied: VerifierFinding[] } | undefined;
   let degraded = errors.length > 0;
+  /** Correo «Primera plana»: bloques editoriales y prosa sin cifras. */
+  const editorial = !!profile.shape.editorial;
+  const det = { editorial };
+  /** Contexto de las reglas editoriales (se arma al usarlo: necesita los hallazgos). */
+  let edCtx: (() => EditorialCheckContext) | null = null;
 
   try {
     // 0. Hechos y contexto (código).
     let t = Date.now();
     pkg = buildFactPackage(input, { minBase: options.minBase });
-    const lintCtx: LintContext = buildLintContext(pkg, input.samples, input.nameWhitelist ?? []);
+    const lintCtx: LintContext = buildLintContext(pkg, input.samples, input.nameWhitelist ?? [], { editorial });
     const ctx = buildPromptContext(profile, input, pkg, input.samples);
-    const levelCtx = { facts: pkg.facts, sustained: input.sustainedLevel?.sustained };
-    const bodyCtx = { facts: pkg.facts, scope: profile.scope };
-    const headlineCtx = { pkg, scope: profile.scope, agencyNames: [input.agency?.name, input.agency?.shortName] };
+    const levelCtx = { facts: pkg.facts, sustained: input.sustainedLevel?.sustained, editorial };
+    const bodyCtx = { facts: pkg.facts, scope: profile.scope, editorial };
+    const headlineCtx = { pkg, scope: profile.scope, agencyNames: [input.agency?.name, input.agency?.shortName], editorial };
+    // Asuntos abiertos que ve el redactor, en el orden de la tabla: fijan el orden de `issues`.
+    const edIssues = editorial ? editorialIssues(input.openIssues) : [];
+    if (editorial) {
+      const facts = pkg;
+      edCtx = () => ({ pkg: facts, lint: lintCtx, issues: edIssues, openPoints: (findings?.open_points ?? []).map((p) => p.what) });
+    }
     stageSeconds.facts = secs(t);
 
-    const fallback = () => emptyDraft(profile, deterministicHeadline(pkg!, profile.scope), deterministicParagraph(pkg!, profile.scope));
+    const fallback = () => emptyDraft(profile, deterministicHeadline(pkg!, profile.scope, det), deterministicParagraph(pkg!, profile.scope, det));
     const llm = options.llm ?? null;
     if (!llm) {
       errors.push('sin cliente LLM: texto determinista');
@@ -184,7 +215,8 @@ export async function compose(
         errors.push(`redactor: ${w.record.errors.at(-1) ?? 'falló'}`);
         final = fallback();
       } else {
-        draft1Raw = w.value;
+        // `issues` es posicional: un lugar por asunto abierto, ni más ni menos.
+        draft1Raw = editorial ? fitIssueSlots(w.value, edIssues.length) : w.value;
         // 3a. QA código.
         t = Date.now();
         const f1 = fillDraft(draft1Raw, pkg.facts);
@@ -194,6 +226,8 @@ export async function compose(
         // avisos (dominio, ancla) se anotan sobre el titular enviado y no lo hacen correr.
         const h1Probs = hardHeadlineDefects(headlineDefects(draft1.headline, headlineCtx));
         codeProbs = [...f1.problems, ...lintDraft(draft1, lintCtx), ...directionLevelDefects(draft1Raw, levelCtx), ...h1Probs, ...bodyClaimDefects(draft1Raw, bodyCtx)];
+        // Primera plana: cifras en la prosa, atención fuera de regla y bloques fuera de forma.
+        if (edCtx) codeProbs = uniqueDefects([...codeProbs, ...editorialDefects(draft1Raw, edCtx())]);
         stageSeconds.qa_code = secs(t);
 
         // 3b. QA agente.
@@ -213,7 +247,10 @@ export async function compose(
           calls.push(c.record);
           stageSeconds.corrector = secs(t);
           correctorRan = true;
-          if (c.value) { draft2Raw = c.value; chosenRaw = c.value; } else { degraded = true; errors.push(`corrector: ${c.record.errors.at(-1) ?? 'falló'}`); }
+          if (c.value) {
+            draft2Raw = editorial ? fitIssueSlots(c.value, edIssues.length) : c.value;
+            chosenRaw = draft2Raw;
+          } else { degraded = true; errors.push(`corrector: ${c.record.errors.at(-1) ?? 'falló'}`); }
         }
 
         // 5. Red de seguridad (nunca bloquea).
@@ -232,23 +269,49 @@ export async function compose(
             chosenRaw = { ...chosenRaw, headline: draft1Raw.headline };
           }
         }
+        // Primera plana: lo que el corrector no resolvió de las reglas editoriales
+        // (cifras en la prosa, atención, forma de asuntos y días pico) lo resuelve el código.
+        const ed = edCtx ? enforceEditorial(chosenRaw, edCtx()) : { draft: chosenRaw, log: [] as SafetyNetLogEntry[] };
         // Nivel: lo que el corrector no resolvió (o introdujo) lo resuelve el código.
         // Cuerpo: asunto sin nombrar, dominio sin respaldo, conteo usado como monto.
-        const body = enforceBodyClaims(chosenRaw, bodyCtx);
+        const body = enforceBodyClaims(ed.draft, bodyCtx);
         const lvl = enforceLevelRules(body.draft, levelCtx);
         sentRaw = lvl.draft;
         const f2 = fillDraft(sentRaw, pkg.facts, { keepInvalid: true });
-        const net = safetyNet(f2.filled, pkg, lintCtx, profile.scope);
         // Titular: última palabra por código, lo haya escrito el redactor o el corrector.
         // El del redactor solo sirve de reemplazo si nadie le marcó nada.
         const writerUsable = !!draft2Raw
           && !codeProbs.some((d) => d.where === 'titular')
           && !qaAgent.some((d) => /titular/i.test(d.where));
+        let netOpts = {};
+        if (edCtx) {
+          // Reemplazo del párrafo SIN cifras: el del borrador previo o el hecho del
+          // hilo principal del analista, pasados por las mismas redes. Si ninguno
+          // sirve, la red pone la oración mínima determinista.
+          const ectx = edCtx();
+          const facts = pkg.facts;
+          const cleanParagraph = (text: string | null | undefined): string => {
+            const p = (text ?? '').trim();
+            if (!p) return '';
+            const mini: Draft = { headline: '', paragraph: p, highlights: [] };
+            const raw = enforceLevelRules(enforceBodyClaims(enforceEditorial(mini, ectx).draft, bodyCtx).draft, levelCtx).draft;
+            const filled = fillDraft(raw, facts, { keepInvalid: true }).filled.paragraph;
+            return pruneSentences(filled, 'paragraph', (x) => hardDefects(codeLint(x, 'párrafo', lintCtx)), { editorial: true }).text.trim();
+          };
+          const thread = findings?.threads.find((x) => x.kind !== 'reaccion_tardia_a_publicacion_anterior' && x.what.trim());
+          const what = thread?.what.trim() ?? '';
+          const candidates = [draft2Raw ? draft1Raw.paragraph : null, what ? (/[.!?…]$/.test(what) ? what : `${what}.`) : null];
+          netOpts = {
+            paragraphFallback: candidates.map(cleanParagraph).find((x) => x) ?? null,
+            headlineFallback: writerUsable ? draft1.headline : null,
+          };
+        }
+        const net = safetyNet(f2.filled, pkg, lintCtx, profile.scope, netOpts);
         const hl = enforceHeadline(net.draft, { ...headlineCtx, writerHeadline: writerUsable ? draft1.headline : null });
         final = hl.draft;
         headlineWarnings = hl.warnings;
         netLog = [
-          ...reverted, ...body.log, ...lvl.log, ...net.log, ...hl.log,
+          ...reverted, ...ed.log, ...body.log, ...lvl.log, ...net.log, ...hl.log,
           ...(hl.warnings.length ? [{ action: 'aviso' as const, where: 'titular', text: final.headline, reasons: hl.warnings }] : []),
         ];
         stageSeconds.safety_net = secs(t);
@@ -263,11 +326,17 @@ export async function compose(
           }, models.verifier, profile.maxTokens.verifier);
           calls.push(v.record);
           if (v.value) {
-            const applied = applyVerifierFindings(final, v.value);
+            const applied = applyVerifierFindings(final, v.value, { editorial });
             final = applied.draft;
             if (!stripTags(final.paragraph).trim()) {
-              netLog.push({ action: 'parrafo_reemplazado', where: 'párrafo', text: final.paragraph, reasons: [] });
-              final.paragraph = deterministicParagraph(pkg, profile.scope);
+              // En un correo editorial, lo que el verificador quitó no se repone con
+              // texto sin verificar: sube a párrafo el contexto, que sí pasó la
+              // verificación, y si no lo hay va la oración mínima sin cifras.
+              const promoted = editorial ? (final.context ?? '').trim() : '';
+              const after = stripTags(promoted).trim() ? promoted : deterministicParagraph(pkg, profile.scope, det);
+              netLog.push({ action: 'parrafo_reemplazado', where: 'párrafo', text: final.paragraph, ...(editorial ? { after } : {}), reasons: [] });
+              final.paragraph = after;
+              if (after === promoted) final.context = '';
             }
             netLog.push(...applied.log);
             verifier = { ran: true, findings: v.value, unapplied: applied.unapplied };
@@ -287,13 +356,27 @@ export async function compose(
     // y la comprobación diaria lo marca. Se leen del borrador con marcadores.
     const levelLeft = sentRaw ? directionLevelDefects(sentRaw, levelCtx) : [];
     warnings = [...lintFinal.filter((d) => d.severity === 'soft'), ...levelLeft, ...headlineWarnings];
+    if (edCtx) {
+      // Última red: ninguna oración de ausencia («no consta…») llega al correo.
+      const scrubbed = scrubAbsences(final);
+      if (scrubbed.removed.length) final = scrubbed.draft;
+      // Primera plana: tras `enforceEditorial` no queda ningún defecto editorial
+      // duro. Se comprueba sobre el borrador con marcadores que se envió (ahí se
+      // ve un marcador fuera de sitio) y sobre el texto final. Los avisos de
+      // forma del texto final (una viñeta sin titular, un asunto que no se
+      // reconoce) quedan en el archivo.
+      const edFinal = editorialDefects(final, edCtx());
+      const edRaw = sentRaw ? editorialDefects(sentRaw, edCtx()) : [];
+      residual = uniqueDefects([...residual, ...hardDefects(edRaw), ...hardDefects(edFinal)]);
+      warnings = [...warnings, ...edFinal.filter((d) => d.severity === 'soft')];
+    }
   } catch (err) {
     // Último recurso: algo inesperado (datos malformados). Texto determinista mínimo.
     degraded = true;
     errors.push(`inesperado: ${(err as Error)?.message ?? String(err)}`);
     try {
       final = pkg
-        ? emptyDraft(profile, deterministicHeadline(pkg, profile.scope), deterministicParagraph(pkg, profile.scope))
+        ? emptyDraft(profile, deterministicHeadline(pkg, profile.scope, det), deterministicParagraph(pkg, profile.scope, det))
         : emptyDraft(profile, `${input?.agency?.name ?? 'La agencia'}: resumen no disponible`, '');
     } catch {
       final = emptyDraft(profile, 'Resumen no disponible', '');

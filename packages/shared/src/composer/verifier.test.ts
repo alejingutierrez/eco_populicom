@@ -72,10 +72,11 @@ test('prompt: lleva hechos sin marcador, muestras y los bloques con su código',
 // ------------------------------------------------------------------ dentro de compose
 
 const FINDINGS = { threads: [], week: { negative: [], neutral: [], positive: [] } };
+// Borrador limpio de un correo «Primera plana» (sin cifras; la viñeta abre con su titular).
 const BODY = {
   headline: 'Usuarios preguntaron por la panadería del Mes de la Manufactura',
-  paragraph: 'El domingo hubo {{day_total}} menciones. Una empleada de la panadería elogió sus beneficios.',
-  highlights: ['Un usuario preguntó la dirección.'],
+  paragraph: 'Varios usuarios preguntaron el domingo por la panadería. Una empleada de la panadería elogió sus beneficios.',
+  highlights: ['<strong>Un usuario preguntó la dirección</strong> El comentario llegó el domingo a la publicación del lunes 26.'],
   insights: { negative: [], neutral: [], positive: [] },
 };
 function mockLlm(handlers: Partial<Record<ComposerLlmRequest['role'], (req: ComposerLlmRequest) => unknown>>) {
@@ -93,8 +94,10 @@ test('compose: el verificador corre al final, sobre el texto rellenado, y su hal
   const r = await compose('daily', fixtureInput(), { llm, ...fast });
   assert.equal(calls.at(-1)?.role, 'verifier');
   assert.equal(calls.at(-1)?.model, 'us.anthropic.claude-opus-5-5');
-  assert.match(calls.at(-1)!.user, /\[B2\] \(párrafo\) El domingo hubo 64 menciones\./);
-  assert.equal(r.final.paragraph, 'El domingo hubo 64 menciones.');
+  assert.match(calls.at(-1)!.user, /\[B2\] \(párrafo\) Varios usuarios preguntaron el domingo por la panadería\./);
+  // La viñeta llega al verificador con su titular cerrado como una oración aparte.
+  assert.match(calls.at(-1)!.user, /\[B3\] \(viñeta 1\) Un usuario preguntó la dirección\. El comentario llegó el domingo/);
+  assert.equal(r.final.paragraph, 'Varios usuarios preguntaron el domingo por la panadería.');
   assert.equal(r.composition.verifier?.ran, true);
   assert.equal(r.composition.verifier?.findings.length, 1);
   assert.equal(r.composition.safetyNetLog.at(-1)?.reasons[0].type, 'verificador');
@@ -105,7 +108,7 @@ test('compose: el verificador corre al final, sobre el texto rellenado, y su hal
 test('compose: si el verificador falla, el correo sale como estaba y el fallo queda registrado', async () => {
   const { llm } = mockLlm({ analyst: () => FINDINGS, writer: () => BODY, qa: () => ({ defects: [] }) });
   const r = await compose('daily', fixtureInput(), { llm, ...fast });
-  assert.equal(r.final.paragraph, 'El domingo hubo 64 menciones. Una empleada de la panadería elogió sus beneficios.');
+  assert.equal(r.final.paragraph, 'Varios usuarios preguntaron el domingo por la panadería. Una empleada de la panadería elogió sus beneficios.');
   assert.equal(r.composition.verifier?.ran, false);
   assert.match(r.composition.errors.join(' '), /verificador:/);
   assert.equal(r.degraded, false);

@@ -4,13 +4,13 @@
  */
 import type { PromptContext } from '../context';
 import type { ComposerProfile } from '../profiles';
-import { COMPOSER_TEAM_RULES, ROLE_SUFFIX } from '../prompts';
+import { ROLE_SUFFIX, teamRulesFor } from '../prompts';
 import { draftSchema, normalizeDraft } from '../schemas';
 import type { CodeDefect, Draft, Findings, QaDefect } from '../types';
 import { callRole, type RoleRuntime } from './call';
 
 export function correctorSystem(profile: ComposerProfile, systemBase?: string): string {
-  return `${systemBase ?? profile.systemBase}\n\n${COMPOSER_TEAM_RULES}\n\n${ROLE_SUFFIX.corrector}`;
+  return `${systemBase ?? profile.systemBase}\n\n${teamRulesFor(profile.shape)}\n\n${ROLE_SUFFIX.corrector}`;
 }
 
 export function correctorUser(

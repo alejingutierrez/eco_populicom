@@ -1,29 +1,44 @@
 /**
  * Template HTML de ALERTA simple — compartido por las alertas de reglas
- * (eco-alerts: sentimiento negativo / keyword / pico de volumen) y las
- * alertas de umbral de métrica (eco-metrics-calculator: Crisis/BHI/…).
+ * (eco-alerts: proporción negativa / palabra clave / pico de volumen) y las
+ * alertas de umbral de métrica (eco-metrics-calculator).
  *
- * Cromo «Instrumento» desde sep 2026 (camino A del rediseño de correos). La
- * alerta de CRISIS editorial tiene su propio template (render-crisis-alert)
- * porque lleva narrativa LLM; este es el formato corto y factual: qué regla
- * disparó, un medidor contra el umbral cuando la métrica tiene escala, la
- * mención que la detonó (con su imagen si trae) y los datos clave en números.
+ * Cromo «Primera plana» (dic 2026): EL TITULAR ES EL HECHO y el nombre de la
+ * regla pasa a ser un dato (va en el antetítulo y entre los atributos).
  *
- * Identidad: asunto "[Alerta] …", etiqueta y filete ámbar (el estado es el
- * dato: algo cruzó un umbral).
+ *  - Regla sobre una mención: el titular es el resumen de la mención
+ *    (`summary`). Si es largo, el titular es su primera oración y el resto va
+ *    de bajada; si tampoco cabe (o no hay resumen), vuelve a ser el nombre de
+ *    la regla. Debajo, la mención que disparó la alerta como cita (con su
+ *    miniatura si trae) y los atributos en dos columnas.
+ *  - Métrica sobre umbral: titular con la cifra («El indicador de crisis llegó
+ *    a 47% y cruzó el umbral de 40%»), franja de cifras y un medidor con la
+ *    marca del umbral.
+ *  - Regla sin mención (pico de volumen): el hecho es la cifra; va en el
+ *    titular y en la franja.
+ *
+ * La alerta de CRISIS editorial tiene su propio template (render-crisis-alert).
+ * Identidad: asunto "[Alerta] …" y estado ámbar en la franja de edición (algo
+ * cruzó un umbral).
  */
 
 import { esc } from './chrome';
 import {
-  INSTRUMENT as T,
-  FONT_MONO,
-  FONT_SANS,
-  actionRow,
-  instrumentDocument,
-  sectionLabel,
-  sectionRow,
-  swatch,
-} from './instrument';
+  FRONT as F,
+  RADAR_BRAND,
+  frontDeck,
+  frontDocument,
+  frontFigures,
+  frontHeadline,
+  frontKicker,
+  frontPairs,
+  frontProse,
+  frontSectionHead,
+  frontSwatch,
+  type FrontFigure,
+  type FrontPair,
+} from './frontpage';
+import { frontAction, frontAgency, frontFlow, frontGauge, frontInline, frontMentionQuote, frontRuled, frontUnquote, type FrontBlock } from './frontpage-kit';
 
 export interface SimpleAlertRenderData {
   agencyName: string;
@@ -34,8 +49,36 @@ export interface SimpleAlertRenderData {
   detectedAtLabel: string;
   /** Qué disparó la alerta: una regla por mención/volumen o una métrica. Default 'rule'. */
   variant?: 'rule' | 'metric';
-  /** Párrafo principal: qué pasó, en lenguaje claro. HTML inline permitido. */
+  /**
+   * Por qué saltó la alerta, en lenguaje claro. HTML inline permitido. Va de
+   * bajada; si dice lo mismo que el titular, no se repite.
+   */
   leadHtml: string;
+  /**
+   * Resumen del hecho de la mención que disparó la alerta (el `nlp_summary`),
+   * en texto plano. Es el TITULAR del correo cuando existe y cabe (hasta 140
+   * caracteres). Más largo: el titular es su primera oración y el resto va de
+   * bajada; si esa oración tampoco cabe, el titular es el nombre de la regla
+   * y el resumen entero va de bajada.
+   */
+  summary?: string | null;
+  /**
+   * Alerta de métrica: los datos del cruce, para armar el titular. Opcional:
+   * sin él se leen de `facts` por sus rótulos de siempre («Métrica», «Valor
+   * actual», «Umbral configurado»).
+   */
+  metric?: {
+    /** Clave de la métrica de la regla: crisis, bhi, polarization, engagement_velocity, volume_anomaly. */
+    key?: string | null;
+    /** Nombre visible, si la clave no es una de las conocidas. */
+    label?: string | null;
+    /** Valor en el formato del dashboard ("47%", "4.2 / 10"). */
+    valueLabel: string;
+    /** Umbral en el mismo formato, sin el comparador ("40%"). */
+    thresholdLabel: string;
+    /** `gte`: avisa al llegar o pasar el umbral; `lte`: al bajar a él. Default `gte`. */
+    comparator?: 'gte' | 'lte';
+  } | null;
   /**
    * Datos clave como filas etiqueta → valor. Los valores numéricos van en el
    * formato del dashboard ("59%", "5.9 / 10") — nunca niveles verbales.
@@ -49,7 +92,10 @@ export interface SimpleAlertRenderData {
     tone?: 'neg' | 'warn' | 'pos';
     /** Muestra un cuadro del color del tono antes del valor (sentimiento). */
     swatch?: boolean;
-    /** Valor en mono (cifras, umbrales, fechas). */
+    /**
+     * Es una cifra (valor, umbral, ventana, día). En una alerta de métrica o
+     * de volumen, estas van arriba, en la franja de cifras.
+     */
     mono?: boolean;
     color?: string;
   }>;
@@ -69,7 +115,10 @@ export interface SimpleAlertRenderData {
   } | null;
   /** Mención que detonó la alerta (solo alertas de regla por mención). */
   mention?: {
+    /** Medio o cuenta ("Radio Isla", "elnuevodia.com"). */
     sourceLabel: string;
+    /** Red o tipo de fuente ("Instagram", "Noticias"). Opcional. */
+    networkLabel?: string | null;
     title: string | null;
     snippet: string;
     url: string | null;
@@ -82,124 +131,313 @@ export interface SimpleAlertRenderData {
   dashboardUrl?: string | null;
 }
 
-function toneHex(tone: 'neg' | 'warn' | 'pos' | undefined, legacyColor?: string): string | null {
-  if (tone === 'neg') return T.neg;
-  if (tone === 'warn') return T.warn;
-  if (tone === 'pos') return T.pos;
-  return legacyColor ? T.neg : null;
+// ------------------------------------------------------------
+// Texto
+// ------------------------------------------------------------
+
+/** Largo máximo de un resumen para ser titular; más largo, va de bajada. */
+const HEADLINE_MAX = 140;
+/** Marca que escribe el processor cuando el análisis de la mención falló: no es un resumen. */
+const NLP_ERROR = /^error en an[aá]lisis/i;
+
+const ENTITY: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ' };
+
+/** HTML en línea → texto plano en una línea. */
+function plainText(s: string | null | undefined): string {
+  return (s ?? '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITY[m])
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-function clamp01(n: number): number {
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.min(1, n));
+/** Texto para titular: plano, sin el punto final. La marca de error del análisis cuenta como vacío. */
+function headlineText(s: string | null | undefined): string {
+  let t = plainText(s);
+  if (NLP_ERROR.test(t)) return '';
+  if (t.endsWith('.') && !t.endsWith('..')) t = t.slice(0, -1).trim();
+  return t;
 }
 
-function renderGauge(g: NonNullable<SimpleAlertRenderData['gauge']>): string {
-  const pct = Math.round(clamp01(g.fraction) * 100);
-  const thr = Math.round(clamp01(g.thresholdFraction) * 100);
-  // Barra en tabla: relleno ámbar hasta el valor; la marca del umbral es una
-  // celda grafito de 2 px en su posición (Outlook no posiciona en absoluto).
-  const cells: string[] = [];
-  const seg = (w: number, color: string) =>
-    w > 0 ? `<td width="${w}%" height="12" bgcolor="${color}" style="height:12px;background:${color};background-color:${color};font-size:0;line-height:0;">&nbsp;</td>` : '';
-  if (thr <= pct) {
-    cells.push(seg(thr, T.warn), `<td width="2" bgcolor="${T.ink}" style="width:2px;background:${T.ink};font-size:0;line-height:0;">&nbsp;</td>`, seg(pct - thr, T.warn), seg(100 - pct, T.page));
-  } else {
-    cells.push(seg(pct, T.warn), seg(thr - pct, T.page), `<td width="2" bgcolor="${T.ink}" style="width:2px;background:${T.ink};font-size:0;line-height:0;">&nbsp;</td>`, seg(100 - thr, T.page));
+const sameText = (a: string, b: string) => a.toLocaleLowerCase('es') === b.toLocaleLowerCase('es');
+/** Una sola oración: sin un punto seguido de mayúscula por dentro. */
+const isOneSentence = (t: string) => !/[.!?…]\s+[\p{Lu}¿¡«"“]/u.test(t);
+
+/** Abreviaturas tras las que un punto no cierra la oración («Lcdo. Pérez», «EE.UU.»). */
+const ABBREVIATIONS = new Set([
+  'sr', 'sra', 'srta', 'dr', 'dra', 'lcdo', 'lcda', 'lic', 'ing', 'hon', 'prof', 'rev', 'gral', 'cnel', 'tte',
+  'sen', 'rep', 'gob', 'alc', 'núm', 'num', 'art', 'etc', 'ee', 'uu', 'vs', 'depto', 'dpto', 'pág', 'aprox',
+]);
+
+/**
+ * Parte un resumen en su primera oración y el resto. Es conservador a
+ * propósito, porque la primera oración va de titular: solo corta ante una
+ * mayúscula, nunca tras una inicial («Christian W. Torres», «a.m.») ni tras
+ * una abreviatura, y nunca deja un arranque de menos de 25 caracteres. Sin un
+ * corte seguro devuelve null.
+ */
+function splitFirstSentence(text: string): { first: string; rest: string } | null {
+  const boundary = /[.!?…]["»”)]?\s+(?=[\p{Lu}¿¡«"“])/gu;
+  let m: RegExpExecArray | null;
+  while ((m = boundary.exec(text)) !== null) {
+    const first = text.slice(0, m.index + m[0].trimEnd().length).trim();
+    const lastWord = (first.replace(/[.!?…"»”)]+$/, '').match(/([\p{L}\d]+)$/u) ?? [])[1] ?? '';
+    const abbreviation = text[m.index] === '.' && (/^\p{L}$/u.test(lastWord) || ABBREVIATIONS.has(lastWord.toLocaleLowerCase('es')));
+    const rest = text.slice(m.index + m[0].length).trim();
+    if (first.length >= 25 && !abbreviation && rest) return { first, rest };
   }
-  return sectionRow(`
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-                <tr>
-                  <td valign="baseline" style="font-family:${FONT_MONO};font-size:48px;font-weight:500;line-height:1;color:${T.warn};padding-right:14px;white-space:nowrap;">${esc(g.valueLabel)}</td>
-                  <td valign="baseline" style="font-size:14px;line-height:1.4;color:${T.text2};">${esc(g.caption)}</td>
-                </tr>
-              </table>
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed;margin-top:16px;border:1px solid ${T.line};">
-                <tr>${cells.join('')}</tr>
-              </table>
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed;margin-top:6px;">
-                <tr>
-                  <td width="${Math.max(thr, 1)}%" align="left" style="font-family:${FONT_MONO};font-size:11px;color:${T.text2};white-space:nowrap;">${esc(g.scaleStart)}</td>
-                  <td align="left" style="font-family:${FONT_MONO};font-size:11px;color:${T.ink};white-space:nowrap;">${esc(g.thresholdLabel)}</td>
-                  <td align="right" width="48" style="width:48px;font-family:${FONT_MONO};font-size:11px;color:${T.text2};white-space:nowrap;">${esc(g.scaleEnd)}</td>
-                </tr>
-              </table>`);
+  return null;
+}
+
+// ------------------------------------------------------------
+// Métrica sobre umbral: el titular con la cifra
+// ------------------------------------------------------------
+
+const METRIC_ES: Record<string, { subject: string; label: string }> = {
+  crisis: { subject: 'El indicador de crisis', label: 'Indicador de crisis' },
+  bhi: { subject: 'La salud de marca', label: 'Salud de marca' },
+  polarization: { subject: 'La polarización', label: 'Polarización' },
+  engagement_velocity: { subject: 'La velocidad de interacción', label: 'Velocidad de interacción' },
+  volume_anomaly: { subject: 'La anomalía de volumen', label: 'Anomalía de volumen' },
+};
+
+/** Rótulos con que los lambdas han nombrado cada métrica → su clave. */
+const METRIC_KEY_BY_LABEL: Record<string, string> = {
+  'crisis score': 'crisis',
+  'riesgo de crisis': 'crisis',
+  'indicador de crisis': 'crisis',
+  'brand health index': 'bhi',
+  'salud de marca': 'bhi',
+  'índice de polarización': 'polarization',
+  'polarización': 'polarization',
+  'velocidad de engagement': 'engagement_velocity',
+  'velocidad de interacción': 'engagement_velocity',
+  'pico inusual de volumen': 'volume_anomaly',
+  'anomalía de volumen': 'volume_anomaly',
+};
+
+const metricKeyOf = (label: string) => METRIC_KEY_BY_LABEL[label.trim().toLocaleLowerCase('es')] ?? '';
+
+/** Primer número de un valor formateado ("47%", "4.2 / 10", "+2.7", "−3"). */
+function leadingNumber(s: string): number | null {
+  const m = s.replace(/−/g, '-').match(/[-+]?\d+(?:[.,]\d+)?/);
+  return m ? Number(m[0].replace(',', '.')) : null;
+}
+
+/** Los datos del cruce: de `metric` si viene; si no, de `facts` y del medidor. */
+function metricCrossing(data: SimpleAlertRenderData): { subject: string; value: string; threshold: string; comparator: 'gte' | 'lte' } | null {
+  const fact = (label: string) => data.facts.find((f) => f.label.trim().toLocaleLowerCase('es') === label)?.value.trim() ?? '';
+  const m = data.metric;
+  const rawLabel = (m?.label ?? fact('métrica')).trim();
+  const key = (m?.key ?? '').trim() || metricKeyOf(rawLabel);
+  const value = (m?.valueLabel ?? (fact('valor actual') || data.gauge?.valueLabel || '')).trim();
+  const thresholdRaw = (m?.thresholdLabel ?? fact('umbral configurado')).trim();
+  const threshold = thresholdRaw.replace(/^[≥≤<>=]+\s*/, '');
+  const subject = METRIC_ES[key]?.subject ?? (rawLabel ? `La métrica ${rawLabel}` : '');
+  if (!subject || !value || !threshold) return null;
+  return { subject, value, threshold, comparator: m?.comparator ?? (thresholdRaw.startsWith('≤') ? 'lte' : 'gte') };
 }
 
 /**
- * La mención que detonó la alerta. La imagen va como miniatura 88×88 junto al
- * texto y no a ancho completo: la media de redes que resuelve el processor
- * suele medir ~130 px y estirada saldría borrosa. En redes el título suele
- * ser el inicio del mismo texto; si lo repite, se omite.
+ * «El indicador de crisis llegó a 47% y cruzó el umbral de 40%». Si el valor
+ * no cruza (un envío de prueba forzado), lo dice tal cual en vez de afirmar
+ * un cruce que no ocurrió.
  */
-function renderMention(m: NonNullable<SimpleAlertRenderData['mention']>): string {
-  const meta = [m.sourceLabel, m.publishedAtLabel].filter(Boolean).join(' · ');
-  const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
-  const title = m.title && !norm(m.snippet).startsWith(norm(m.title).replace(/…$/, '').slice(0, 60)) ? m.title : null;
-  const thumb = m.imageUrl
-    ? `<td valign="top" width="88" style="width:88px;padding:0 14px 0 0;"><img src="${esc(m.imageUrl)}" alt="" width="88" height="88" style="display:block;width:88px;height:88px;object-fit:cover;border:0;background:${T.page};"></td>`
-    : '';
-  return sectionRow(`
-              ${sectionLabel('Mención que la detonó')}
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${T.subtle}" style="background:${T.subtle};background-color:${T.subtle};border:1px solid ${T.line};">
-                <tr>
-                  <td style="padding:16px;">
-                    <div style="font-family:${FONT_MONO};font-size:12px;line-height:1.4;color:${T.text2};">${esc(meta)}</div>
-                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px;">
-                      <tr>
-                        ${thumb}
-                        <td valign="top">
-                          ${title ? `<div style="font-size:15px;font-weight:600;line-height:1.4;color:${T.ink};margin-bottom:6px;">${esc(title)}</div>` : ''}
-                          <div style="font-size:15px;line-height:1.55;color:${T.ink};">${esc(m.snippet)}</div>
-                        </td>
-                      </tr>
-                    </table>
-                    ${m.url ? `<div style="margin-top:10px;"><a href="${esc(m.url)}" style="font-size:13px;color:${T.ink};text-decoration:underline;text-decoration-color:${T.lineStrong};">Ver mención original</a></div>` : ''}
-                  </td>
-                </tr>
-              </table>`);
+function metricHeadline(c: NonNullable<ReturnType<typeof metricCrossing>>): string {
+  const v = leadingNumber(c.value);
+  const t = leadingNumber(c.threshold);
+  const lte = c.comparator === 'lte';
+  const crossed = v == null || t == null ? true : lte ? v <= t : v >= t;
+  // Espacios duros dentro de la cifra: «4.2 / 10» no se parte entre dos líneas del titular.
+  const value = c.value.replace(/ /g, '\u00A0');
+  const threshold = c.threshold.replace(/ /g, '\u00A0');
+  if (!crossed) return `${c.subject} está en ${value}, ${lte ? 'sobre' : 'bajo'} el umbral de ${threshold}`;
+  if (c.value === c.threshold) return `${c.subject} ${lte ? 'bajó' : 'llegó'} al umbral de ${threshold}`;
+  return `${c.subject} ${lte ? 'bajó' : 'llegó'} a ${value} y cruzó el umbral de ${threshold}`;
 }
 
-function renderFacts(facts: SimpleAlertRenderData['facts']): string {
-  if (!facts.length) return '';
-  const rows = facts.map((f, i) => {
-    const b = i === facts.length - 1 ? '' : `border-bottom:1px solid ${T.line};`;
-    const color = toneHex(f.tone, f.color);
-    const sw = f.swatch && color ? swatch(color) : '';
-    const valueStyle = `${f.mono ? `font-family:${FONT_MONO};` : ''}${color && !f.swatch ? `color:${color};` : `color:${T.ink};`}`;
-    return `<tr>
-                  <td class="px-32" valign="top" style="padding:12px 16px 12px 32px;font-size:14px;color:${T.text2};${b}width:40%;">${esc(f.label)}</td>
-                  <td class="px-32" valign="top" align="right" style="padding:12px 32px 12px 16px;font-size:14px;line-height:1.45;${b}"><span style="${valueStyle}">${sw}${esc(f.value)}</span></td>
-                </tr>`;
-  }).join('');
-  return `
-          <tr>
-            <td style="padding:0;border-bottom:1px solid ${T.line};">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}</table>
-            </td>
-          </tr>`;
+// ------------------------------------------------------------
+// Titular y bajada
+// ------------------------------------------------------------
+
+interface AlertLead {
+  headline: string;
+  /** El titular cuenta el hecho (no es el nombre de la regla). */
+  factual: boolean;
+  /** Bajada, en HTML en línea ya saneado. */
+  deckHtml: string;
+  /** Párrafo extra bajo la bajada (por qué saltó la regla), cuando la bajada ya es el resumen. */
+  extraHtml: string;
 }
+
+function alertLead(data: SimpleAlertRenderData): AlertLead {
+  const leadPlain = headlineText(data.leadHtml);
+  const leadHtml = leadPlain ? frontInline((data.leadHtml ?? '').trim()) : '';
+
+  if ((data.variant ?? 'rule') === 'metric') {
+    const crossing = metricCrossing(data);
+    // El texto del lambda dice lo mismo que el titular armado con la cifra: no se repite.
+    if (crossing) return { headline: metricHeadline(crossing), factual: true, deckHtml: '', extraHtml: '' };
+    return { headline: data.ruleName, factual: false, deckHtml: leadHtml, extraHtml: '' };
+  }
+
+  const summary = headlineText(data.summary);
+  const why = summary && sameText(leadPlain, summary) ? '' : leadHtml;
+  if (summary && summary.length <= HEADLINE_MAX) {
+    // El hecho es el titular; la bajada dice por qué saltó la regla, si es otra cosa.
+    return { headline: summary, factual: true, deckHtml: why, extraHtml: '' };
+  }
+  if (summary) {
+    // Resumen largo. Si abre con una oración que cabe, esa es el titular y el
+    // resto va de bajada; si no, el titular vuelve a ser la regla y el
+    // resumen entero va de bajada.
+    const whole = plainText(data.summary);
+    const parts = splitFirstSentence(whole);
+    const first = parts ? headlineText(parts.first) : '';
+    if (parts && first && first.length <= HEADLINE_MAX) {
+      return { headline: first, factual: true, deckHtml: esc(parts.rest), extraHtml: why };
+    }
+    return { headline: data.ruleName, factual: false, deckHtml: esc(whole), extraHtml: why };
+  }
+  if (!data.mention && leadPlain && leadPlain.length <= HEADLINE_MAX && isOneSentence(leadPlain)) {
+    // Sin mención (pico de volumen): el hecho es la cifra y ya viene en una oración.
+    return { headline: leadPlain, factual: true, deckHtml: '', extraHtml: '' };
+  }
+  return { headline: data.ruleName, factual: false, deckHtml: leadHtml, extraHtml: '' };
+}
+
+/** El titular del correo: el hecho cuando se puede armar; si no, el nombre de la regla. */
+export function simpleAlertHeadline(data: SimpleAlertRenderData): string {
+  return alertLead(data).headline;
+}
+
+// ------------------------------------------------------------
+// Bloques
+// ------------------------------------------------------------
+
+type Fact = SimpleAlertRenderData['facts'][number];
+
+function factTone(f: Fact): { swatch: string; text: string; figure: string } | null {
+  const tone = f.tone ?? (f.color ? 'neg' : undefined);
+  if (tone === 'neg') return { swatch: F.neg, text: F.negText, figure: F.neg };
+  if (tone === 'warn') return { swatch: F.warn, text: F.warnText, figure: F.warn };
+  if (tone === 'pos') return { swatch: F.pos, text: F.posText, figure: F.pos };
+  return null;
+}
+
+/** En redes el título suele ser el inicio del mismo texto; si lo repite, se omite. */
+function distinctTitle(title: string | null | undefined, snippet: string): string {
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const t = (title ?? '').trim();
+  if (!t) return '';
+  return norm(snippet).startsWith(norm(t).replace(/…$/, '').slice(0, 60)) ? '' : t;
+}
+
+/** «La mención que disparó la alerta»: el texto como cita, quién y dónde, y el enlace. */
+function mentionBlock(m: NonNullable<SimpleAlertRenderData['mention']>): FrontBlock | null {
+  const snippet = frontUnquote(m.snippet);
+  const title = distinctTitle(m.title, snippet);
+  if (!snippet && !title) return null;
+  const textHtml = [
+    title ? `<strong style="color:${F.ink};">${esc(title)}</strong>` : '',
+    snippet ? `«${esc(snippet)}»` : '',
+  ].filter(Boolean).join('<br>');
+  const source = (m.sourceLabel ?? '').trim();
+  const network = (m.networkLabel ?? '').trim();
+  const sourceHtml = [
+    source ? `<strong style="color:${F.ink};">${esc(source)}</strong>` : '',
+    // La red solo si añade algo al nombre de la fuente («Facebook · Facebook» sobra).
+    network && !source.toLocaleLowerCase('es').includes(network.toLocaleLowerCase('es')) ? esc(network) : '',
+    m.publishedAtLabel ? esc(m.publishedAtLabel) : '',
+  ].filter(Boolean).join(' · ');
+  return {
+    html: `${frontSectionHead('La mención que disparó la alerta')}
+              <div style="margin-top:12px;">${frontMentionQuote({ textHtml, sourceHtml, url: m.url, linkLabel: 'Ver la mención original', imageUrl: m.imageUrl })}</div>`,
+    gap: 26,
+  };
+}
+
+/** Franja de cifras (valor, umbral, ventana o día) y, si la métrica tiene escala, el medidor. */
+function figuresBlock(data: SimpleAlertRenderData, figures: Fact[]): FrontBlock | null {
+  const cells: FrontFigure[] = figures.map((f) => ({ label: f.label, value: f.value, valueColor: factTone(f)?.figure }));
+  const g = data.gauge;
+  const gauge = g
+    ? frontGauge(g, {
+        color: F.warn,
+        alt: `${g.caption}: ${g.valueLabel} en una escala de ${g.scaleStart} a ${g.scaleEnd}; ${g.thresholdLabel}`,
+      })
+    : '';
+  if (!cells.length && !gauge) return null;
+  const strip = frontFigures(cells, { size: 32 });
+  return {
+    html: frontRuled(`${strip}${gauge ? `
+                    <div style="margin-top:${strip ? 18 : 2}px;">${gauge}</div>` : ''}`),
+    gap: 22,
+  };
+}
+
+/**
+ * Atributos de la alerta en dos columnas; la regla, al final, como un dato
+ * más (salvo que ya sea el titular: ahí repetirla sobra).
+ */
+function attributesBlock(data: SimpleAlertRenderData, facts: Fact[], withRule: boolean): FrontBlock {
+  const rows: FrontPair[] = facts.map((f) => {
+    const tone = factTone(f);
+    // «Métrica: Crisis Score» → el nombre del indicador en español.
+    const isMetricName = f.label.trim().toLocaleLowerCase('es') === 'métrica';
+    const value = (isMetricName && METRIC_ES[(data.metric?.key ?? '').trim() || metricKeyOf(f.value)]?.label) || f.value;
+    return {
+      label: f.label,
+      valueHtml: f.swatch && tone
+        ? `${frontSwatch(tone.swatch)}${esc(value)}`
+        : tone
+          ? `<span style="color:${tone.text};">${esc(value)}</span>`
+          : esc(value),
+    };
+  });
+  if (withRule) rows.push({ label: 'Regla', valueHtml: esc(data.ruleName) });
+  return { html: frontPairs(rows, { columns: 2 }), gap: 22 };
+}
+
+// ------------------------------------------------------------
+// Render principal
+// ------------------------------------------------------------
 
 export function renderSimpleAlertHtml(data: SimpleAlertRenderData): string {
   const variant = data.variant ?? 'rule';
-  const contentRows = [
-    sectionRow(`<p style="margin:0;font-family:${FONT_SANS};font-size:16px;line-height:1.55;color:${T.ink2};">${data.leadHtml}</p>`, { padding: '24px 32px' }),
-    data.gauge ? renderGauge(data.gauge) : '',
-    data.mention ? renderMention(data.mention) : '',
-    renderFacts(data.facts),
-    data.dashboardUrl ? actionRow(data.dashboardUrl, 'Ver en el dashboard') : '',
-  ].filter(Boolean).join('\n');
+  const lead = alertLead(data);
+  const mention = variant === 'rule' && data.mention ? mentionBlock(data.mention) : null;
 
-  return instrumentDocument({
-    title: `Alerta ECO · ${data.agencyShortName} · ${data.ruleName}`,
-    preheader: `Alerta · ${data.agencyShortName} · ${data.ruleName} — detectada ${data.detectedAtLabel}`,
-    kind: 'alert',
-    tagText: variant === 'metric' ? 'ALERTA · MÉTRICA' : 'ALERTA · REGLA',
-    heading: {
-      kicker: `${data.agencyShortName} · Alerta automática`,
-      title: data.ruleName,
-      meta: `Detectada ${data.detectedAtLabel}`,
+  // Con una mención, el hecho es la mención y las cifras son atributos. Sin
+  // ella (métrica o volumen), las cifras son la noticia: van arriba, en franja.
+  const figures = mention ? [] : data.facts.filter((f) => f.mono).slice(0, 4);
+  const attributes = data.facts.filter((f) => !figures.includes(f));
+
+  const kicker = lead.factual ? `Alerta · ${data.ruleName}` : variant === 'metric' ? 'Alerta de métrica' : 'Alerta de regla';
+  const contentRows = frontFlow([
+    {
+      html: `${frontKicker(kicker)}
+              ${frontHeadline(lead.headline, { size: 36 })}
+              ${frontDeck(lead.deckHtml)}`,
+      gap: 26,
     },
+    { html: frontProse(lead.extraHtml, { size: 15.5 }), gap: 14 },
+    figuresBlock(data, figures),
+    mention,
+    attributesBlock(data, attributes, lead.factual),
+    data.dashboardUrl ? { html: frontAction(data.dashboardUrl, 'Ver en el dashboard'), gap: 28 } : null,
+  ]);
+
+  // Vista previa del inbox: el hecho (el asunto lleva el nombre de la regla).
+  const what = lead.factual ? lead.headline : plainText(lead.deckHtml) || `Alerta · ${data.agencyShortName} · ${data.ruleName}`;
+
+  return frontDocument({
+    title: `${RADAR_BRAND.full} · Alerta · ${data.agencyShortName} · ${data.ruleName}`,
+    preheader: `${what} — detectada ${data.detectedAtLabel}`,
+    kind: 'alert',
+    state: 'warn',
+    agency: frontAgency(data.agencyName),
+    dateLabel: data.detectedAtLabel,
     contentRows,
   });
 }

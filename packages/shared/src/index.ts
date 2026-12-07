@@ -10,6 +10,11 @@ export * from './aggregations';
 export * from './metrics';
 export * from './format/metrics-display';
 export * from './email/chrome';
+export * from './email/editorial';
+// Cromo «Primera plana» (dic 2026): Diario, Semanal, Alerta y Crisis.
+export * from './email/frontpage';
+export * from './email/frontpage-blocks';
+export * from './email/frontpage-kit';
 export * from './email/instrument';
 export * from './email/interpretation-blocks';
 export * from './email/render-daily-report';

@@ -235,7 +235,7 @@ export function renderWelcomeText(data: WelcomeRenderData): string {
     wrap(`Tu acceso está configurado para ${articleFor(data.agencyName)} ${data.agencyName}. Si más adelante necesitas otra agencia, o que alguien más de tu equipo entre, responde a este correo y lo montamos.`),
     '',
     rule,
-    'ECO Radar · Escucha Ciudadana Online',
+    'Radar by Citizen Echo · Escucha Ciudadana Online',
     wrap('Recibes este correo una sola vez, porque acabas de activar tu cuenta en ECO. Si crees que es un error, respóndelo y lo atendemos.'),
   );
 

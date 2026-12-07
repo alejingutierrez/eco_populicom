@@ -15,11 +15,14 @@ const FINDINGS = {
   threads: [{ id: 't1', what: 'Usuarios preguntaron por la panadería', evidence: ['D1'], kind: 'reaccion_tardia_a_publicacion_anterior', origin_day: 'lunes 26 de octubre' }],
   week: { negative: [], neutral: [], positive: [] },
 };
+// Borrador limpio de un correo «Primera plana»: sin cifras ni marcadores, y la
+// viñeta abre con su titular entre <strong>.
+const PARAGRAPH = 'Varios usuarios preguntaron el domingo por la panadería que el DDEC destacó el lunes 26.';
 const CLEAN_DRAFT = {
   headline: 'Comentarios tardíos a la publicación del lunes 26 dominaron el domingo',
-  paragraph: 'El domingo hubo {{day_total}} menciones. Varios usuarios preguntaron por la panadería.',
-  highlights: ['Un usuario preguntó la dirección.'],
-  insights: { negative: [], neutral: ['La serie del Mes de la Manufactura concentró la semana.'], positive: [] },
+  paragraph: PARAGRAPH,
+  highlights: ['<strong>Un usuario preguntó la dirección</strong> El comentario llegó el domingo a la publicación del lunes 26.'],
+  insights: { negative: [], neutral: ['Usuarios en Facebook preguntaron por la panadería del Mes de la Manufactura.'], positive: [] },
 };
 
 type Handler = (req: ComposerLlmRequest, n: number) => unknown;
@@ -48,9 +51,11 @@ test('diario sin defectos: analista → redactor → QA, sin corrector', async (
   assert.deepEqual(calls.map((c) => c.model), [DEFAULT_ROLE_MODELS.analyst, DEFAULT_ROLE_MODELS.writer, DEFAULT_ROLE_MODELS.qa, DEFAULT_ROLE_MODELS.verifier]);
   assert.equal(r.ok, true);
   assert.equal(r.composition.correctorRan, false);
-  assert.equal(r.final.paragraph, 'El domingo hubo 64 menciones. Varios usuarios preguntaron por la panadería.');
+  assert.equal(r.final.paragraph, PARAGRAPH);
   assert.equal(r.subject, '[Diario] DDEC · Comentarios tardíos a la publicación del lunes 26 dominaron el domingo');
   assert.deepEqual(r.composition.residualCodeProblems, []);
+  // Los bloques editoriales que el redactor no trajo quedan vacíos (el correo los omite).
+  assert.deepEqual([r.final.deck, r.final.context, r.final.attention, r.final.issues, r.final.peaks], ['', '', '', [], []]);
   // El redactor recibe los hallazgos, y el analista las muestras anotadas y las reglas.
   assert.match(calls[1].user, /HALLAZGOS DEL ANALISTA/);
   assert.match(calls[0].user, /REACCIÓN TARDÍA/);
@@ -61,7 +66,7 @@ test('diario sin defectos: analista → redactor → QA, sin corrector', async (
 test('QA con defectos: corre el corrector y su borrador es el final', async () => {
   const { llm, calls } = mockLlm({
     analyst: () => FINDINGS,
-    writer: () => ({ ...CLEAN_DRAFT, paragraph: 'El domingo no hubo cobertura de prensa. Hubo {{day_total}} menciones.' }),
+    writer: () => ({ ...CLEAN_DRAFT, paragraph: `El domingo no hubo cobertura de prensa. ${PARAGRAPH}` }),
     qa: () => ({ defects: [{ where: 'párrafo', quote: 'no hubo cobertura de prensa', type: 'sin_respaldo', why: 'ausencia sin hecho', fix: 'quitar' }] }),
     corrector: () => CLEAN_DRAFT,
   });
@@ -70,7 +75,7 @@ test('QA con defectos: corre el corrector y su borrador es el final', async () =
   assert.match(calls[3].user, /DEFECTOS A CORREGIR/);
   assert.match(calls[3].user, /no hubo cobertura de prensa/);
   assert.equal(r.composition.correctorRan, true);
-  assert.equal(r.final.paragraph, 'El domingo hubo 64 menciones. Varios usuarios preguntaron por la panadería.');
+  assert.equal(r.final.paragraph, PARAGRAPH);
   assert.equal(r.composition.qa.agent.length, 1);
 });
 
@@ -88,14 +93,17 @@ test('defecto de código (vetado) dispara el corrector aunque el QA no vea nada'
 });
 
 test('la red nunca bloquea: si el corrector deja defectos, se quitan y el texto sale', async () => {
-  const bad = { ...CLEAN_DRAFT, headline: 'Fortaleza se deslinda', paragraph: 'Hubo {{day_total}} menciones. Al menos 41 usuarios se quejaron.' };
+  const bad = { ...CLEAN_DRAFT, headline: 'Fortaleza se deslinda', paragraph: `${PARAGRAPH} Al menos 41 usuarios se quejaron. Hubo {{day_total}} menciones.` };
   const { llm } = mockLlm({ analyst: () => FINDINGS, writer: () => bad, qa: () => ({ defects: [] }), corrector: () => bad });
   const r = await compose('daily', fixtureInput(), { llm, ...fast });
-  assert.equal(r.final.headline, 'Domingo 1 de noviembre: 64 menciones, 4 negativas y 6 positivas');
-  assert.equal(r.final.paragraph, 'Hubo 64 menciones.');
+  // Correo editorial: el titular determinista no lleva conteos.
+  assert.equal(r.final.headline, 'Resumen del domingo 1 de noviembre');
+  // Se van la cifra sin fuente (41) y el conteo de menciones; el hecho queda.
+  assert.equal(r.final.paragraph, PARAGRAPH);
   assert.deepEqual(r.composition.residualCodeProblems, []);
   assert.ok(r.composition.safetyNetLog.some((l) => l.action === 'titular_reemplazado'));
-  assert.ok(r.composition.safetyNetLog.some((l) => l.action === 'frase_removida'));
+  assert.ok(r.composition.safetyNetLog.some((l) => l.action === 'frase_removida' && l.reasons.some((x) => x.type === 'cifra_en_prosa')));
+  assert.ok(r.composition.safetyNetLog.some((l) => l.action === 'frase_removida' && l.reasons.some((x) => x.type === 'cifra_sin_fuente')));
 });
 
 test('si el corrector alarga un titular limpio que nadie señaló, se conserva el del redactor', async () => {
@@ -138,8 +146,11 @@ test('nunca lanza: si todo el LLM falla, sale el titular determinista y el error
   const r = await compose('daily', fixtureInput(), { llm, ...fast, retries: 2 });
   assert.equal(r.ok, false);
   assert.equal(r.degraded, true);
-  assert.equal(r.final.headline, 'Domingo 1 de noviembre: 64 menciones, 4 negativas y 6 positivas');
-  assert.match(r.final.paragraph, /^El domingo 1 de noviembre hubo 64 menciones pertinentes/);
+  // Perfil editorial: los reemplazos deterministas no llevan cifras (este texto
+  // no se envía: sin borrador del redactor el lambda manda el legacy).
+  assert.equal(r.final.headline, 'Resumen del domingo 1 de noviembre');
+  assert.equal(r.final.paragraph, 'La conversación del domingo 1 de noviembre está resumida en las cifras y en los demás bloques de este correo.');
+  assert.deepEqual(r.composition.residualCodeProblems, []);
   assert.ok(r.composition.errors.some((e) => e.startsWith('redactor:')));
   assert.ok(r.composition.errors.some((e) => e.startsWith('analista:')));
 });
@@ -147,7 +158,10 @@ test('nunca lanza: si todo el LLM falla, sale el titular determinista y el error
 test('nunca lanza: sin cliente LLM o con datos malformados', async () => {
   const r1 = await compose('daily', fixtureInput(), {});
   assert.equal(r1.degraded, true);
-  assert.match(r1.final.headline, /^Domingo 1 de noviembre/);
+  assert.equal(r1.final.headline, 'Resumen del domingo 1 de noviembre');
+  // Un perfil de la web conserva el titular determinista con sus cifras.
+  const web = await compose('overview', fixtureInput(), {});
+  assert.match(web.final.headline, /^Del lunes 26 de octubre al domingo 1 de noviembre: 699 menciones/);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const r2 = await compose('daily', { agency: { name: 'X' } } as any, {});
   assert.equal(r2.degraded, true);
@@ -210,13 +224,15 @@ test('semanal y scorecard: esquemas con comparison y sections', async () => {
     analyst: () => FINDINGS,
     writer: (req) => {
       const props = (req.tool.input_schema as { properties: Record<string, unknown> }).properties;
-      if (props.comparison) return { ...CLEAN_DRAFT, comparison: ['Las negativas variaron {{week_neg_delta_abs}} contra la semana previa.'] };
+      // Semanal (editorial): la comparación es el único bloque que puede llevar un marcador, uno por ítem.
+      if (props.comparison) return { ...CLEAN_DRAFT, comparison: ['<strong>La reforma de permisos entró a la conversación</strong> Las negativas variaron {{week_neg_delta_abs}} contra la semana previa.'] };
       return { ...CLEAN_DRAFT, sections: { signal: { narrative: 'Domina la manufactura.', points: ['a'] }, emerging: { narrative: 'n', points: [] }, crisis: { narrative: 'c', points: [] } } };
     },
     qa: () => ({ defects: [] }),
   });
   const w = await compose('weekly', fixtureInput(), { llm, ...fast });
-  assert.deepEqual(w.final.comparison, ['Las negativas variaron +44 contra la semana previa.']);
+  assert.deepEqual(w.final.comparison, ['<strong>La reforma de permisos entró a la conversación</strong> Las negativas variaron +44 contra la semana previa.']);
+  assert.deepEqual(w.composition.residualCodeProblems, []);
   assert.equal(w.subject?.startsWith('[Semanal] DDEC · '), true);
   assert.match(calls[0].user, /PERIODO QUE SE RESUME: del lunes 26 de octubre al domingo 1 de noviembre/);
   const s = await compose('scorecard', fixtureInput(), { llm, ...fast });

@@ -1,45 +1,56 @@
 /**
- * Template HTML del REPORTE DIARIO (antes "reporte semanal" — se renombró en
- * jul 2026 porque siempre se envió todos los días con ventana rolante de 7
- * días y el nombre confundía al destinatario).
+ * Template HTML del REPORTE DIARIO de Radar by Citizen Echo.
  *
- * Cromo «Instrumento» (sep 2026, camino A del rediseño de correos): grafito
- * acromático, color solo en el dato, cifras en mono. El orden del cuerpo es
- * el que aprobó el cliente:
+ * Cromo «Primera plana» (dic 2026): el correo se lee como la portada de un
+ * diario. El TITULAR va primero y grande; las cifras, al final. Orden:
  *
- *   1. Lecturas — lo que cambió: negativo (delta), riesgo de crisis y
- *      sentimiento neto, con su delta vs los 7 días previos.
- *   2. Reparto del periodo — total + barra neg·neu·pos con conteo, % y delta.
- *   3. Resumen del día — titular, foto opcional de la nota, párrafo, viñetas.
- *   4. Tendencia día a día — columnas apiladas en tablas HTML (sin PNG).
- *   5. Insights por sentimiento — solo los que traen señal.
- *   6. Tópicos — top 5 + "Otros" plegado, con barra de reparto.
+ *   1. Cabecera y franja de edición (Diario · agencia · fecha).
+ *   2. Antetítulo, titular, bajada y foto opcional de la nota.
+ *   3. El hecho principal (párrafo) y «El contexto».
+ *   4. «También ayer»: los demás hechos del día, cada uno con su titular.
+ *   5. «Atención prioritaria sugerida» (solo si el motor la escribió).
+ *   6. Asuntos abiertos: tema, punto abierto y sus líneas de dato.
+ *   7. «Lo que se dijo en la semana», rotulado por tono.
+ *   8. «La semana en cifras»: lecturas, nivel, columnas por día, días pico
+ *      y tópicos.
  *
- * Indicadores SIEMPRE numéricos (paridad con el dashboard vía formatMetric /
- * formatDelta), nunca la palabra cualitativa.
+ * La prosa no lleva conteos ni variaciones: eso vive en el bloque 8, con las
+ * mismas cifras del dashboard (formatMetric / formatDelta). Los bloques 2 a 6
+ * dependen de textos opcionales (`interpretation.editorial`, `headline`,
+ * `highlights`): si faltan —bundle viejo del lambda, camino legacy, borrador
+ * degradado— el bloque no se emite y el correo se lee igual.
  */
 
 import type { DeltaDisplay } from '../format/metrics-display';
 import { fmtInt, esc, type EmailMetric } from './chrome';
+import { splitLeadStrong, type EditorialText } from './editorial';
 import {
-  INSTRUMENT as T,
-  FONT_MONO,
-  FONT_SANS,
-  actionRow,
-  columnChart,
-  deltaMono,
-  heroImage,
-  instrumentDocument,
-  mono,
-  numberedList,
-  readoutRow,
-  sectionLabel,
-  sectionRow,
-  sentimentDeltaColor,
-  stackedBar,
-  swatch,
-} from './instrument';
-import { interpretationMethodologyNote, openIssuesSection, sustainedLevelRow } from './interpretation-blocks';
+  RADAR_BRAND,
+  frontAttention,
+  frontColumns,
+  frontCountDeltaColor,
+  frontCta,
+  frontDeck,
+  frontDelta,
+  frontDocument,
+  frontFigures,
+  frontHeadline,
+  frontKicker,
+  frontNote,
+  frontPairs,
+  frontPhoto,
+  frontProse,
+  frontRow,
+  frontSectionHead,
+  frontStories,
+  frontStrong,
+  frontToneHex,
+  type FrontFigure,
+  type FrontPair,
+  type FrontStory,
+} from './frontpage';
+import { frontLevelHtml, frontOpenIssuesBlock, frontPeaksHtml, frontSaidBlock } from './frontpage-blocks';
+import { interpretationMethodologyNote } from './interpretation-blocks';
 import type { OpenIssuesResult } from '../narratives/open-issues';
 import type { SustainedLevel } from '../narratives/sustained-level';
 
@@ -50,6 +61,11 @@ export interface DailyReportRenderData {
   agencyKicker: string;
   periodLabel: string;
   updatedAtLabel: string;
+  /**
+   * Fecha de la edición para la franja de cabecera («lunes 7 dic 2026»).
+   * Opcional: sin ella se usa el día de `updatedAtLabel` con el año del periodo.
+   */
+  issueDateLabel?: string;
   totals: {
     negative: number;
     neutral: number;
@@ -171,6 +187,12 @@ export interface DailyInterpretation {
    */
   sustainedLevel?: SustainedLevel | null;
   openIssues?: OpenIssuesResult | null;
+  /**
+   * «Primera plana» (dic 2026): bajada, contexto, atención prioritaria,
+   * nombre y punto abierto de cada asunto, y qué pasó en los días pico.
+   * Ausente, esos bloques no se emiten.
+   */
+  editorial?: EditorialText | null;
 }
 // ------------------------------------------------------------
 // Helpers locales
@@ -182,6 +204,9 @@ function pct(n: number, total: number): number {
   if (!total) return 0;
   return Math.round((n / total) * 100);
 }
+
+const stripTags = (s: string) => s.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+const nonEmpty = (x: string | null | undefined): x is string => Boolean(x && stripTags(x));
 
 /**
  * Delta de conteo: el DeltaDisplay del formato compartido si el lambda lo
@@ -204,225 +229,152 @@ function countDelta(data: DailyReportRenderData, s: Sentiment): DeltaDisplay {
   };
 }
 
-function countDeltaHtml(data: DailyReportRenderData, s: Sentiment): string {
-  const dd = countDelta(data, s);
-  return deltaMono(dd, sentimentDeltaColor(s, dd));
+/** Fecha de la edición para la franja: la que mande el lambda, o el día de `updatedAtLabel` con el año del periodo. */
+function editionDate(data: DailyReportRenderData): string {
+  const given = data.issueDateLabel?.trim();
+  if (given) return given;
+  const day = (data.updatedAtLabel ?? '').split(',')[0].trim();
+  const year = (data.periodLabel.match(/\b(20\d{2})\b/) ?? [])[1];
+  return [day, year].filter(Boolean).join(' ') || data.periodLabel;
 }
 
-const SENTIMENTS: Array<{ key: Sentiment; label: string; short: string; color: string }> = [
-  { key: 'negative', label: 'Negativo', short: 'Neg', color: T.neg },
-  { key: 'neutral', label: 'Neutral', short: 'Neu', color: T.neu },
-  { key: 'positive', label: 'Positivo', short: 'Pos', color: T.pos },
-];
+/** «Resumen del día · 6 dic» → «Ayer · 6 dic». Sin día en el rótulo, el rótulo tal cual. */
+function dayKicker(data: DailyReportRenderData): string {
+  const lbl = (data.dailySummary.label ?? '').trim();
+  const i = lbl.indexOf('·');
+  const day = i >= 0 ? lbl.slice(i + 1).trim() : '';
+  return day ? `Ayer · ${day}` : (lbl || 'Resumen del día');
+}
 
 // ------------------------------------------------------------
 // Secciones
 // ------------------------------------------------------------
 
-/** 1 · Lecturas: lo que cambió, en tres cifras. */
-function renderReadouts(data: DailyReportRenderData): string {
-  const neg = countDelta(data, 'negative');
-  const negValue = neg.hasBaseline && neg.value ? esc(neg.value) : fmtInt(data.totals.negative);
-  const negHint = neg.hasBaseline && neg.value
-    ? `${fmtInt(data.totals.negative)} menciones`
-    : 'sin base previa';
-  const cells = [{ label: 'Negativo', valueHtml: negValue, hintHtml: negHint }];
+/** 2 y 3 · Antetítulo, titular, bajada, foto, hecho principal y contexto. */
+function renderLead(data: DailyReportRenderData): string {
+  const s = data.dailySummary;
+  const ed = data.interpretation?.editorial;
+  const headline = (s.headline ?? '').trim() || `Conversación pública, ${data.periodLabel}`;
+  const top = frontRow(`${frontKicker(dayKicker(data))}
+              ${frontHeadline(headline)}
+              ${frontDeck(ed?.deck)}`, { top: 26 });
+  const photo = frontRow(frontPhoto(data.heroImage ? { ...data.heroImage, alt: data.heroImage.alt ?? headline } : null), { top: 20 });
+  const body = frontRow(`${frontProse(s.paragraph)}
+              ${frontProse(ed?.context, { runIn: 'El contexto.', top: 12 })}`, { top: 18 });
+  return `${top}${photo}${body}`;
+}
 
-  const metricCell = (label: string, m: EmailMetric | undefined) => {
+/** 4 · «También ayer»: los demás hechos del día. Con titular van de a dos; sin él (texto legacy), en lista. */
+function renderStories(data: DailyReportRenderData): string {
+  const items: FrontStory[] = (data.dailySummary.highlights ?? [])
+    .filter(nonEmpty)
+    .slice(0, 4)
+    .map((h) => {
+      const p = splitLeadStrong(h);
+      return { title: p.title, bodyHtml: p.body };
+    });
+  if (!items.length) return '';
+  const titled = items.every((x) => x.title);
+  return frontRow(`${frontSectionHead(titled ? 'También ayer' : 'Para resaltar')}
+              <div style="margin-top:${titled ? 12 : 0}px;">${frontStories(items, { columns: titled ? 2 : 1 })}</div>`, { top: 26 });
+}
+
+/** 8 · «La semana en cifras»: lecturas, nivel, columnas por día, días pico y tópicos. */
+function renderFigures(data: DailyReportRenderData): string {
+  const { totals } = data;
+  const it = data.interpretation;
+  const neg = countDelta(data, 'negative');
+  const cells: FrontFigure[] = [
+    { label: 'Menciones', value: fmtInt(totals.total), hintHtml: 'en 7 días' },
+    {
+      label: 'Negativas',
+      value: fmtInt(totals.negative),
+      hintHtml: frontDelta(neg, frontCountDeltaColor('negative', neg)) || `${pct(totals.negative, totals.total)}% del total`,
+    },
+  ];
+  const metricCell = (labelText: string, m: EmailMetric | undefined, stateColor: boolean): FrontFigure | null => {
     if (!m) return null;
+    const tone = m.display.tone;
     return {
-      label,
-      valueHtml: esc(m.display.value ?? '—'),
-      hintHtml: deltaMono(m.delta) || (m.hint ? esc(m.hint) : ''),
+      label: labelText,
+      value: m.display.value ?? '—',
+      // El color de la cifra solo aparece cuando el ESTADO lo pide (sobre umbral).
+      valueColor: stateColor && (tone === 'neg' || tone === 'warn') ? frontToneHex(tone) : undefined,
+      hintHtml: frontDelta(m.delta, undefined, 'metric') || (m.hint ? esc(m.hint) : ''),
     };
   };
-  for (const c of [
-    metricCell('Riesgo de crisis', data.metrics?.crisis),
-    metricCell('Sentimiento neto', data.metrics?.nss),
-  ]) {
-    if (c) cells.push(c);
-  }
-  // Sin métricas (bundle viejo): las tres cifras son los conteos.
-  if (cells.length === 1) {
+  const metricCells = [
+    metricCell('Indicador de crisis', data.metrics?.crisis, true),
+    metricCell('Sentimiento neto', data.metrics?.nss, false),
+  ].filter((c): c is FrontFigure => Boolean(c));
+  if (metricCells.length) {
+    cells.push(...metricCells);
+  } else {
+    // Sin métricas (bundle viejo): las cuatro cifras son los conteos.
+    const neu = countDelta(data, 'neutral');
+    const pos = countDelta(data, 'positive');
     cells.push(
-      { label: 'Neutral', valueHtml: fmtInt(data.totals.neutral), hintHtml: countDeltaHtml(data, 'neutral') },
-      { label: 'Positivo', valueHtml: fmtInt(data.totals.positive), hintHtml: countDeltaHtml(data, 'positive') },
+      { label: 'Neutrales', value: fmtInt(totals.neutral), hintHtml: frontDelta(neu, frontCountDeltaColor('neutral', neu)) },
+      { label: 'Positivas', value: fmtInt(totals.positive), hintHtml: frontDelta(pos, frontCountDeltaColor('positive', pos)) },
     );
   }
-  return readoutRow(cells);
-}
 
-/** 2 · Reparto del periodo: total + barra + leyenda con conteo, % y delta. */
-function renderDistribution(data: DailyReportRenderData): string {
-  const { totals } = data;
-  const legend = SENTIMENTS.map((s, i) => {
-    const align = i === 0 ? 'left' : i === 1 ? 'center' : 'right';
-    const delta = countDeltaHtml(data, s.key);
-    return `<td class="stack-mobile" align="${align}" style="font-family:${FONT_MONO};font-size:12px;color:${T.ink2};line-height:1.5;padding-top:10px;">
-                    ${swatch(s.color)}${esc(s.short)} ${fmtInt(totals[s.key])} · ${pct(totals[s.key], totals.total)}%${delta ? ` · ${delta}` : ''}
-                  </td>`;
-  }).join('');
-  return sectionRow(`
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:10px;">
-                <tr>
-                  <td align="left" valign="baseline" style="font-size:13px;color:${T.text2};">Menciones · 7 días vs 7 previos</td>
-                  <td align="right" valign="baseline">${mono(fmtInt(totals.total), `font-size:20px;font-weight:500;color:${T.ink};`)}</td>
-                </tr>
-              </table>
-              ${stackedBar(totals.negative, totals.neutral, totals.positive, 10)}
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed;">
-                <tr>${legend}</tr>
-              </table>${compositionChip(data)}`, { padding: '20px 32px' });
-}
-
-/**
- * Chip de composición (interpretación v1): «83 % de las menciones son
- * comentarios de usuarios en publicaciones de redes de la agencia · 7 días
- * previos: 40 %». Vacío sin `interpretation.composition` (legacy).
- */
-function compositionChip(data: DailyReportRenderData): string {
-  const c = data.interpretation?.composition;
-  if (!c || !Number.isFinite(c.weekPct)) return '';
-  const prev = c.prevWeekPct != null && Number.isFinite(c.prevWeekPct) ? ` · 7 días previos: ${Math.round(c.prevWeekPct)}%` : '';
-  return `
-              <div style="margin-top:12px;padding:6px 10px;border:1px solid ${T.line};font-family:${FONT_MONO};font-size:12px;line-height:1.5;color:${T.ink2};">${esc(`${Math.round(c.weekPct)}% de las menciones son comentarios de usuarios en publicaciones de redes de la agencia${prev}`)}</div>`;
-}
-
-/** 3 · Resumen del día: titular, foto opcional, párrafo y viñetas numeradas. */
-function renderSummary(data: DailyReportRenderData, sec: string): string {
-  const s = data.dailySummary;
-  const headline = (s.headline ?? '').trim();
-  const h2 = headline
-    ? `<h2 class="force-text-dark" style="margin:0 0 14px 0;font-family:${FONT_SANS};font-size:20px;font-weight:600;line-height:1.3;color:${T.ink};">${esc(headline)}</h2>`
-    : '';
-  const img = heroImage(data.heroImage ? { ...data.heroImage, alt: data.heroImage.alt ?? headline } : null);
-  const list = numberedList(s.highlights ?? [], { marginTop: 14 });
-  return sectionRow(`
-              ${sectionLabel(`${sec} · ${s.label}`)}
-              ${h2}
-              ${img}
-              <p style="margin:0;font-size:15px;line-height:1.6;color:${T.ink2};">${s.paragraph}</p>
-              ${list}`);
-}
-
-/** 4 · Tendencia día a día — columnas apiladas; el día pico va resaltado. */
-function renderTrend(data: DailyReportRenderData, sec: string): string {
+  // Línea de apoyo: el día de ayer y el nivel a 14 y 28 días (no es la variación).
   const series = data.dailySeries;
-  if (!series.length) {
-    return sectionRow(`${sectionLabel(`${sec} · Tendencia día a día`)}
-              <div style="font-size:13px;color:${T.text2};">Sin datos en el periodo.</div>`);
+  const last = series[series.length - 1];
+  const notes: string[] = [];
+  if (last) {
+    const dayTotal = last.negative + last.neutral + last.positive;
+    notes.push(`Ayer, ${esc(last.dayLabel)}: ${frontStrong(fmtInt(dayTotal))} ${dayTotal === 1 ? 'mención' : 'menciones'}, ${frontStrong(fmtInt(last.negative))} ${last.negative === 1 ? 'negativa' : 'negativas'}`);
   }
-  const totals = series.map((d) => d.negative + d.neutral + d.positive);
-  const peak = Math.max(...totals);
-  const alt = 'Tendencia diaria del sentimiento: ' +
-    series.map((d) => `${d.dayLabel}: ${d.negative} neg, ${d.neutral} neu, ${d.positive} pos`).join('; ');
-  const chart = columnChart(
-    series.map((d, i) => ({
-      label: d.dayLabel,
-      emphasis: peak > 0 && totals[i] === peak,
-      segments: [
-        { value: d.negative, color: T.neg },
-        { value: d.neutral, color: T.neu },
-        { value: d.positive, color: T.pos },
-      ],
-    })),
-    { height: 120, barWidth: 36, alt },
-  );
-  return sectionRow(`
-              ${sectionLabel(`${sec} · Tendencia día a día`)}
-              ${chart}`);
+  const level = frontLevelHtml(it?.sustainedLevel);
+  if (level) notes.push(level);
+  const c = it?.composition;
+  // El aviso de composición importa cuando los comentarios pesan; con 0–4 % es ruido.
+  const composition = c && Number.isFinite(c.weekPct) && (Math.round(c.weekPct) >= 5 || (c.prevWeekPct != null && Math.round(c.prevWeekPct) >= 5))
+    ? esc(`${Math.round(c.weekPct)}% de las menciones son comentarios de usuarios en publicaciones de redes de la agencia${c.prevWeekPct != null && Number.isFinite(c.prevWeekPct) ? ` · 7 días previos: ${Math.round(c.prevWeekPct)}%` : ''}`)
+    : '';
+
+  const chart = series.length
+    ? frontColumns(
+        series.map((d, i) => ({
+          label: d.dayLabel,
+          total: d.negative + d.neutral + d.positive,
+          negative: d.negative,
+          emphasis: i === series.length - 1,
+        })),
+        { alt: 'Menciones por día (en rojo, las negativas): ' + series.map((d) => `${d.dayLabel}: ${d.negative + d.neutral + d.positive} menciones, ${d.negative} negativas`).join('; ') },
+      )
+    : frontNote('Sin datos en el periodo.');
+
+  return frontRow(`${frontSectionHead('La semana en cifras', { rule: 'thick', aside: `${data.periodLabel} · contra los 7 días previos` })}
+              <div style="margin-top:12px;">${frontFigures(cells)}</div>
+              ${frontNote(notes.join(' · '), { top: 12 })}
+              ${frontNote(composition, { top: 4 })}
+              <div style="margin-top:18px;">${chart}</div>
+              ${frontPeaksHtml(it?.editorial?.peaks)}
+              ${renderTopics(data)}`, { top: 28 });
 }
 
-/** 5 · Insights: un bloque por sentimiento con señal; si ninguno, una línea. */
-function renderInsights(data: DailyReportRenderData, sec: string): string {
-  const { totals } = data;
-  const blocks = SENTIMENTS
-    .map((s) => ({ ...s, items: data.insights[s.key].filter((x) => x && x.trim().length > 0) }))
-    .filter((b) => b.items.length > 0);
-  const body = blocks.length
-    ? blocks.map((b, bi) => `
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="${bi > 0 ? 'margin-top:18px;' : ''}">
-                <tr>
-                  <td align="left" style="padding:0 0 6px 0;border-bottom:1px solid ${T.line};font-size:13px;font-weight:600;color:${T.ink};">${swatch(b.color)}${esc(b.label)}</td>
-                  <td align="right" style="padding:0 0 6px 0;border-bottom:1px solid ${T.line};font-family:${FONT_MONO};font-size:12px;color:${T.text2};">${pct(totals[b.key], totals.total)}% del total</td>
-                </tr>
-                ${b.items.map((x) => `<tr><td colspan="2" class="force-text-dark" style="padding:8px 0 0 0;font-size:14px;line-height:1.55;color:${T.ink};">${x}</td></tr>`).join('')}
-              </table>`).join('')
-    : `<div style="font-size:13px;color:${T.text2};">Sin señal suficiente para insights en este periodo.</div>`;
-  const win = data.interpretation?.insightsWindowLabel?.trim();
-  return sectionRow(`
-              ${sectionLabel(win ? `${sec} · Insights · ${win}` : `${sec} · Insights`)}
-              ${body}`);
-}
-
-/** 6 · Tópicos: top 5 con nombre; el resto se pliega en "Otros tópicos". */
-function renderTopics(data: DailyReportRenderData, sec: string): string {
-  const namedTopics = data.topicsTable.filter((t) => !t.isOther && !t.isUnclassified);
-  const foldedTopics = namedTopics.slice(5);
+/** Tópicos: top 5 con nombre; el resto se pliega en «Otros tópicos». Dos columnas. */
+function renderTopics(data: DailyReportRenderData): string {
+  const named = data.topicsTable.filter((t) => !t.isOther && !t.isUnclassified);
+  const folded = named.slice(5);
   const prevOther = data.topicsTable.find((t) => t.isOther);
-  const otherRow: DailyReportRenderData['topicsTable'] = (foldedTopics.length > 0 || prevOther)
-    ? [{
-        // Si plegamos tópicos aquí, el "(N)" del label upstream quedaría corto;
-        // un label plano nunca miente.
-        topic: foldedTopics.length > 0 ? 'Otros tópicos' : (prevOther?.topic ?? 'Otros tópicos'),
-        subtopics: '',
-        secondaryCount: 0,
-        total: (prevOther?.total ?? 0) + foldedTopics.reduce((s, t) => s + t.total, 0),
-        negative: (prevOther?.negative ?? 0) + foldedTopics.reduce((s, t) => s + t.negative, 0),
-        neutral: (prevOther?.neutral ?? 0) + foldedTopics.reduce((s, t) => s + t.neutral, 0),
-        positive: (prevOther?.positive ?? 0) + foldedTopics.reduce((s, t) => s + t.positive, 0),
-        isOther: true,
-      }]
-    : [];
-  const list = [
-    ...namedTopics.slice(0, 5),
-    ...otherRow,
-    ...data.topicsTable.filter((t) => t.isUnclassified),
-  ];
-  if (!list.length) {
-    return sectionRow(`${sectionLabel(`${sec} · Tópicos`)}
-              <div style="font-size:13px;color:${T.text2};">Sin menciones clasificadas por tópico en este periodo.</div>`);
+  const rows: FrontPair[] = named.slice(0, 5).map((t) => ({ label: t.topic, valueHtml: fmtInt(t.total) }));
+  if (folded.length > 0 || prevOther) {
+    rows.push({
+      // Si se pliegan tópicos aquí, el «(N)» del rótulo original quedaría corto: un rótulo plano nunca miente.
+      label: folded.length > 0 ? 'Otros tópicos' : (prevOther?.topic ?? 'Otros tópicos'),
+      valueHtml: fmtInt((prevOther?.total ?? 0) + folded.reduce((s, t) => s + t.total, 0)),
+      muted: true,
+    });
   }
-  const rows = list.map((t) => {
-    const muted = Boolean(t.isOther || t.isUnclassified);
-    const subs = t.subtopics
-      ? `<div style="font-size:12px;color:${T.text3};line-height:1.4;margin-top:2px;${t.isUnclassified ? 'font-style:italic;' : ''}">${esc(t.subtopics)}</div>`
-      : '';
-    return `<tr>
-                  <td valign="middle" style="padding:10px 12px 10px 0;border-bottom:1px solid ${T.line};">
-                    <div style="font-size:14px;font-weight:${muted ? 400 : 600};color:${muted ? T.text2 : T.ink};line-height:1.35;">${esc(t.topic)}</div>
-                    ${subs}
-                  </td>
-                  <td valign="middle" align="right" width="56" style="width:56px;padding:10px 12px;border-bottom:1px solid ${T.line};font-family:${FONT_MONO};font-size:14px;color:${muted ? T.text2 : T.ink};">${fmtInt(t.total)}</td>
-                  <td valign="middle" width="150" class="hide-mobile" style="width:150px;padding:10px 0;border-bottom:1px solid ${T.line};">${stackedBar(t.negative, t.neutral, t.positive, 8)}</td>
-                </tr>`;
-  }).join('');
-  const { totals } = data;
-  const footer = `<tr>
-                  <td style="padding:10px 12px 0 0;font-size:12px;color:${T.text2};">Total del periodo</td>
-                  <td align="right" style="padding:10px 12px 0 12px;font-family:${FONT_MONO};font-size:14px;font-weight:600;color:${T.ink};">${fmtInt(totals.total)}</td>
-                  <td class="hide-mobile" style="padding:10px 0 0 0;font-family:${FONT_MONO};font-size:11px;color:${T.text2};text-align:right;">${pct(totals.negative, totals.total)} · ${pct(totals.neutral, totals.total)} · ${pct(totals.positive, totals.total)}%</td>
-                </tr>`;
-  return sectionRow(`
-              ${sectionLabel(`${sec} · Tópicos`)}
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed;">
-                ${rows}
-                ${footer}
-              </table>`);
-}
-
-/**
- * Nota de metodología (interpretación v1, spec 11.1): universo, ventana, de
- * qué día son las muestras y la latencia de Instagram. Vacía sin
- * `interpretation.methodologyNote` (legacy).
- */
-function renderMethodology(data: DailyReportRenderData): string {
-  const it = data.interpretation;
-  const note = [it?.methodologyNote?.trim(), interpretationMethodologyNote(it?.sustainedLevel, it?.openIssues)].filter(Boolean).join(' ');
-  if (!note) return '';
-  return sectionRow(`
-              ${sectionLabel('Cómo se lee este correo')}
-              <p style="margin:0;font-size:12px;line-height:1.55;color:${T.text2};">${esc(note)}</p>`, { padding: '20px 32px' });
+  for (const t of data.topicsTable.filter((x) => x.isUnclassified)) {
+    rows.push({ label: t.topic, valueHtml: fmtInt(t.total), muted: true });
+  }
+  if (!rows.length) return frontNote('Sin menciones clasificadas por tópico en este periodo.', { top: 18 });
+  return `<div style="margin-top:18px;">${frontPairs(rows, { columns: 2 })}</div>`;
 }
 
 /**
@@ -438,11 +390,8 @@ export function buildDailyMethodologyNote(opts: { periodLabel: string; dayLabel:
   ].join(' ');
 }
 
-/**
- * Vista previa del inbox (lo que se lee bajo el asunto): las cifras que
- * cambiaron, para que el asunto pueda contar el hecho del día.
- */
-export function dailyPreheader(data: DailyReportRenderData): string {
+/** Las cifras que cambiaron, en una línea: respaldo de la vista previa del inbox. */
+function figuresPreheader(data: DailyReportRenderData): string {
   const parts = [`${fmtInt(data.totals.total)} menciones en 7 días`];
   const neg = countDelta(data, 'negative');
   parts.push(`negativo ${fmtInt(data.totals.negative)}${neg.hasBaseline && neg.value ? ` (${neg.value})` : ''}`);
@@ -454,41 +403,48 @@ export function dailyPreheader(data: DailyReportRenderData): string {
   return parts.join(' · ');
 }
 
+/**
+ * Vista previa del inbox (lo que se lee bajo el asunto). El asunto es el
+ * titular; la vista previa es la BAJADA, que cuenta el segundo hecho del día.
+ * Sin bajada (legacy o motor sin ella), las cifras que cambiaron.
+ */
+export function dailyPreheader(data: DailyReportRenderData): string {
+  const deck = stripTags(data.interpretation?.editorial?.deck ?? '');
+  return deck || figuresPreheader(data);
+}
+
 // ------------------------------------------------------------
 // Render principal
 // ------------------------------------------------------------
 
 export function renderDailyReportHtml(data: DailyReportRenderData): string {
-  // Las secciones se numeran en orden; «Asuntos abiertos» (INT-01) solo
-  // existe con el motor, así que sin él la numeración es la de siempre.
-  let n = 0;
-  const next = () => String(++n).padStart(2, '0');
   const it = data.interpretation;
+  const ed = it?.editorial;
+  const hasAttention = Boolean(ed?.attention && ed.attention.replace(/<[^>]+>/g, '').trim());
   const rows = [
-    renderReadouts(data),
-    sustainedLevelRow(it?.sustainedLevel),
-    renderDistribution(data),
-    renderSummary(data, next()),
-    it?.openIssues ? openIssuesSection(it.openIssues, next(), { negThresholdPct: it.sustainedLevel?.thresholds.negPct }) : '',
-    renderTrend(data, next()),
-    renderInsights(data, next()),
-    renderTopics(data, next()),
+    renderLead(data),
+    renderStories(data),
+    frontRow(frontAttention(ed?.attention), { top: 28 }),
+    it?.openIssues ? frontRow(frontOpenIssuesBlock(it.openIssues, ed?.issueTitles, { rule: hasAttention ? 'none' : 'thin' }), { top: 28 }) : '',
+    frontRow(frontSaidBlock(data.insights, {
+      title: 'Lo que se dijo en la semana',
+      aside: it?.insightsWindowLabel?.trim() || null,
+      empty: 'Sin señal suficiente para destacar algo en este periodo.',
+    }), { top: it?.openIssues ? 14 : 28 }),
+    renderFigures(data),
+    frontRow(frontCta(data.overviewUrl || '#', 'Abrir el dashboard'), { top: 28 }),
   ].filter(Boolean);
-  // Solo con el motor (interpretation); en legacy no hay fila extra.
-  const methodology = renderMethodology(data);
-  if (methodology) rows.push(methodology);
-  rows.push(actionRow(data.overviewUrl || '#', 'Abrir el dashboard'));
-  const contentRows = rows.join('\n');
 
-  return instrumentDocument({
-    title: `Reporte diario ECO · ${data.agencyShortName} · ${data.periodLabel}`,
+  // Solo con el motor (interpretation); en legacy el pie no lleva nota extra.
+  const methodology = [it?.methodologyNote?.trim(), interpretationMethodologyNote(it?.sustainedLevel, it?.openIssues)].filter(Boolean).join(' ');
+
+  return frontDocument({
+    title: `${RADAR_BRAND.full} · Diario · ${data.agencyShortName} · ${data.periodLabel}`,
     preheader: dailyPreheader(data),
     kind: 'daily',
-    heading: {
-      kicker: data.agencyKicker,
-      title: `Conversación pública, ${data.periodLabel}`,
-      meta: `7 días cerrados · actualizado ${data.updatedAtLabel}`,
-    },
-    contentRows,
+    agency: data.agencyName,
+    dateLabel: editionDate(data),
+    contentRows: rows.join('\n'),
+    footerExtra: methodology || null,
   });
 }

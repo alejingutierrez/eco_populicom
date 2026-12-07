@@ -44,6 +44,8 @@ export interface HeadlineCheckContext {
   body?: Draft | null;
   /** Nombre y siglas de la agencia: no piden ancla. */
   agencyNames?: Array<string | null | undefined>;
+  /** Correos «Primera plana»: el titular determinista de reemplazo no lleva cifras. */
+  editorial?: boolean;
 }
 
 const HARD_TYPES: readonly CodeDefectType[] = ['titular_ausencia_sin_respaldo', 'titular_superlativo_sin_respaldo', 'titular_direccion_contra_cifra'];
@@ -314,7 +316,7 @@ export function enforceHeadline(draft: Draft, opts: EnforceHeadlineOptions): { d
 
   const writer = (opts.writerHeadline ?? '').trim();
   const useWriter = !!writer && writer !== draft.headline.trim() && hardHeadlineDefects(check(writer, draft)).length === 0;
-  const after = useWriter ? writer : deterministicHeadline(opts.pkg, opts.scope);
+  const after = useWriter ? writer : deterministicHeadline(opts.pkg, opts.scope, { editorial: opts.editorial });
   const out: Draft = { ...draft, headline: after };
   return {
     draft: out,

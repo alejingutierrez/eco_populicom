@@ -143,7 +143,7 @@ describe('indicadores compuestos en escala pública', () => {
     expect(codeLint(text, 'párrafo', ctx)).toEqual([]);
   });
 
-  test('el contexto no trae cifras y avisa si no hay comentarios en redes propias', () => {
+  test('el contexto no trae cifras, no pide escribir totales ni indicadores, y avisa si no hay comentarios en redes propias', () => {
     const moves = topicMoves([{ topic: 'A', total: 50, negative: 0 }, { topic: 'B', total: 40, negative: 0 }], [{ topic: 'A', total: 30, negative: 0 }, { topic: 'B', total: 20, negative: 0 }]);
     const c = weeklyExtraContext({ hasComments: false, moves });
     expect(c.replace(/\{\{[^}]+\}\}/g, '').replace(/topic_([a-z]+_)?\d(_prev)?/g, '')).not.toMatch(/\d/);
@@ -152,6 +152,10 @@ describe('indicadores compuestos en escala pública', () => {
     expect(c).toMatch(/BAJAN al menos tres menciones \(ninguno\): ninguno/);
     expect(c).toMatch(/RANKINGS: no hay hechos de interacciones por publicación/);
     expect(weeklyExtraContext({ hasComments: true, moves })).toMatch(/comment_share_prev_week/);
+    // Primera plana: los totales, las variaciones y los indicadores van en las tarjetas, no en el texto.
+    expect(c).toMatch(/TOTALES E INDICADORES: [^\n]*No los escribas ni los compares en el texto/);
+    expect(c).toMatch(/De eso habla el bloque comparison/);
+    expect(c).not.toMatch(/cítalos solo con sus marcadores|«bajó \{\{week_total_delta_pct\}\}»|dilo en la comparación/);
   });
 
   test('chip: solo si alguna semana redondea a más de 0 %', () => {
@@ -167,12 +171,21 @@ const FINDINGS = {
   threads: [{ id: 't1', what: 'Usuarios preguntaron por la panadería', evidence: ['N1'], kind: 'reaccion_tardia_a_publicacion_anterior', origin_day: 'lunes 26 de octubre' }],
   week: { negative: [], neutral: [], positive: [] },
 };
+// Borrador de un semanal «Primera plana»: la prosa no lleva cifras; la
+// comparación puede citar UNA por ítem, con su marcador.
+const PARAGRAPH = 'Varios usuarios preguntaron durante la semana por la panadería que el DDEC destacó el lunes 26.';
+const LEAD = '<strong>La panadería de Caguas siguió en la conversación</strong>';
 const DRAFT = {
   headline: 'Usuarios preguntaron por la panadería que el DDEC destacó el lunes 26',
-  paragraph: 'La semana tuvo {{week_total}} menciones, {{week_total_delta_abs}} más que la previa.',
-  highlights: ['Un usuario preguntó la dirección.'],
-  insights: { negative: [], neutral: ['La serie del Mes de la Manufactura concentró la semana.'], positive: [] },
-  comparison: ['Las menciones pasaron de {{prev_week_total}} a {{week_total}}.'],
+  deck: '',
+  paragraph: PARAGRAPH,
+  context: '',
+  highlights: ['<strong>Un usuario preguntó la dirección</strong> El comentario llegó el domingo a la publicación del lunes 26.'],
+  insights: { negative: [], neutral: ['Usuarios en Facebook preguntaron por la panadería del Mes de la Manufactura.'], positive: [] },
+  comparison: [`${LEAD} La semana sumó {{week_total}} menciones.`],
+  attention: '',
+  issues: [],
+  peaks: [],
 };
 const fast = { sleep: async () => {}, backoffMs: 0 };
 
@@ -213,9 +226,31 @@ describe('perfil weekly con plazo', () => {
     expect(calls[0].user).toMatch(/\{\{week_total_delta_abs\}\} = \d+  \(menciones de (MÁS|MENOS) que el periodo previo/);
     expect(t.result!.subject).toMatch(/^\[Semanal\] /);
     const text = draftToWeeklyText(t.result!.final);
-    expect(text.comparison).toHaveLength(1);
-    expect(text.comparison[0]).toMatch(/^Las menciones pasaron de \d+ a \d+\.$/);
-    expect(text.paragraph).not.toMatch(/\{\{/);
+    expect(text.comparison).toEqual([`${LEAD} La semana sumó 699 menciones.`]);
+    expect(text.paragraph).toBe(PARAGRAPH);
+    expect(text.editorial).toEqual({ deck: '', context: '', attention: '', issues: [], peaks: [] });
+    expect(c.residualCodeProblems).toEqual([]);
+  });
+
+  test('Primera plana: fuera de la comparación el semanal no lleva cifras, y en ella solo una por ítem', async () => {
+    const bad = {
+      ...DRAFT,
+      paragraph: `La semana tuvo {{week_total}} menciones, {{week_total_delta_abs}} más que la previa. ${PARAGRAPH}`,
+      comparison: [`${LEAD} Las menciones pasaron de {{prev_week_total}} a {{week_total}}.`, ...DRAFT.comparison],
+    };
+    const llm: ComposerLlm = {
+      async invokeTool(req) {
+        if (req.role === 'analyst') return FINDINGS;
+        if (req.role === 'writer' || req.role === 'corrector') return bad;
+        if (req.role === 'verifier') return { findings: [] };
+        return { defects: [] };
+      },
+    };
+    const r = await compose('weekly', weeklyInput(), { llm, dryRun: true, ...fast });
+    expect(r.final.paragraph).toBe(PARAGRAPH);
+    expect(r.final.comparison).toEqual([`${LEAD} La semana sumó 699 menciones.`]);
+    expect(r.composition.qa.code.filter((d) => d.type === 'cifra_en_prosa').map((d) => d.where).sort()).toEqual(['comparación 1', 'párrafo', 'párrafo', 'párrafo']);
+    expect(r.composition.residualCodeProblems).toEqual([]);
   });
 
   test('composición guardada del semanal: fresh, re-rellenada o stale con la red de seguridad de periodo', async () => {
@@ -227,7 +262,10 @@ describe('perfil weekly con plazo', () => {
     later.extraFacts = buildWeeklyExtraFacts({ totals: later.totals, prevTotals: later.prevTotals!, indicators: [], topics: [], prevTopics: [] });
     const ev = evaluateStoredComposition(stored, later, WINDOW, 'period');
     expect(ev.state).toBe('refreshable');
-    expect(ev.final?.comparison?.[0]).toContain(`a ${later.totals.total}.`);
+    // Solo la comparación cita cifras: es lo único que se re-rellena; el resto es el texto guardado.
+    expect(ev.changed.week_total).toEqual([699, 701]);
+    expect(ev.final?.comparison).toEqual([`${LEAD} La semana sumó ${later.totals.total} menciones.`]);
+    expect({ ...ev.final, comparison: null }).toEqual({ ...stored.composition.final, comparison: null });
     const big = weeklyInput();
     big.totals = { ...big.totals, negative: big.totals.negative + 200, total: big.totals.total + 200 };
     expect(evaluateStoredComposition(stored, big, WINDOW, 'period').state).toBe('stale');
@@ -246,12 +284,13 @@ describe('perfil weekly con plazo', () => {
       return input;
     };
     const at1pm = mk(38);
-    const draft = { headline: 'Usuarios preguntaron por la panadería', paragraph: 'Hubo {{week_neu_delta_abs}} neutrales menos que la semana previa.', highlights: [], comparison: [], insights: { negative: [], neutral: [], positive: [] } };
+    const item = '<strong>Las neutrales cambiaron de una semana a otra</strong> Hubo {{week_neu_delta_abs}} neutrales menos que la semana previa.';
+    const draft = { ...DRAFT, headline: 'Usuarios preguntaron por la panadería', highlights: [], insights: { negative: [], neutral: [], positive: [] }, comparison: [item] };
     const composition = {
       window: { ...WINDOW },
       draft1Raw: draft,
       draft2Raw: draft,
-      final: { ...draft, paragraph: 'Hubo 2 neutrales menos que la semana previa.' },
+      final: { ...draft, comparison: [item.replace('{{week_neu_delta_abs}}', '2')] },
       facts: buildFactPackage(at1pm).facts,
       calls: [],
       safetyNetLog: [],
@@ -265,7 +304,9 @@ describe('perfil weekly con plazo', () => {
     expect(flipped.final).toBeNull();
     expect(flipped.reason).toMatch(/sentido/);
     // −2 → −1 (dentro de la tolerancia, mismo sentido): se re-rellena.
-    expect(evaluateStoredComposition(stored, mk(39), WINDOW, 'period').state).toBe('refreshable');
+    const refilled = evaluateStoredComposition(stored, mk(39), WINDOW, 'period');
+    expect(refilled.state).toBe('refreshable');
+    expect(refilled.final?.comparison).toEqual([item.replace('{{week_neu_delta_abs}}', '1')]);
     // −2 → +1 (dentro de la tolerancia, otro sentido): stale, no re-relleno con «menos».
     expect(evaluateStoredComposition(stored, mk(41), WINDOW, 'period').state).toBe('stale');
   });
@@ -280,7 +321,7 @@ describe('perfil weekly con plazo', () => {
     };
     const before = mk([{ topic: 'Incentivos', total: 30, negative: 0 }, { topic: 'Empleos', total: 20, negative: 0 }]);
     const after = mk([{ topic: 'Empleos', total: 30, negative: 0 }, { topic: 'Incentivos', total: 20, negative: 0 }]);
-    const draft = { headline: 'Incentivos subió en la semana', paragraph: 'Incentivos tuvo {{topic_up_1}} menciones.', highlights: [], comparison: [], insights: { negative: [], neutral: [], positive: [] } };
+    const draft = { ...DRAFT, headline: 'El DDEC anunció nuevos incentivos', highlights: [], insights: { negative: [], neutral: [], positive: [] }, comparison: ['<strong>Los incentivos entraron a la conversación</strong> Incentivos tuvo {{topic_up_1}} menciones.'] };
     const composition = { window: { ...WINDOW }, draft1Raw: draft, draft2Raw: draft, final: draft, facts: buildFactPackage(before).facts, calls: [], safetyNetLog: [] };
     const stored = { agencyId: 'ag', reportType: 'weekly', periodEnd: WINDOW.endYmd, composerVersion: 'v', composition, status: 'complete', createdAt: null } as unknown as StoredComposition;
     expect(buildFactPackage(after).facts.topic_up_1.value).toBe(buildFactPackage(before).facts.topic_up_1.value);

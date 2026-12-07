@@ -1,154 +1,155 @@
 /**
- * Preview local del template del REPORTE DIARIO.
- * Genera un HTML con datos mock que cubren los casos típicos:
- * - Volumen mediano-alto (no edge cases)
- * - Mix de sentimientos (60% neg, 35% neu, 5% pos)
- * - Insights de IA llenos (3 por sentimiento)
- * - Resumen del día con HTML inline
- * - Indicadores numéricos con delta vs 7 días previos
+ * Preview local del template del REPORTE DIARIO, en el cromo «Primera plana»
+ * (dic 2026).
+ *
+ * Datos de ejemplo: el Diario del lunes 7 dic 2026 de la Gobernadora (semana
+ * del 30 nov al 6 dic, `scripts/lib/preview-sample.ts`), con todos los textos
+ * del motor: bajada, contexto, viñetas con titular, atención prioritaria,
+ * nombre y punto abierto de cada asunto, lo que se dijo y días pico. La prosa
+ * no lleva conteos de menciones: las cifras van en «La semana en cifras».
  *
  * Uso: tsx scripts/preview-daily-report.ts
- *      → escribe a apps/web/public/emails/daily-report-preview.html
+ *      → apps/web/public/emails/daily-report-preview.html           (con foto)
+ *      → apps/web/public/emails/daily-report-preview-sin-foto.html  (sin foto, tres viñetas)
+ *      → apps/web/public/emails/daily-report-preview-legacy.html    (sin motor)
  *
- * Variante `daily-report-preview-motor.html` (interpretación v1, WP-6): lo
- * que cambia cuando `composer_mode = agentic` — rótulo «últimos 7 días» en
- * Insights, chip de composición, deltas con base mínima (positivas 9 → 42:
- * sin «+367 %») y nota de metodología. El texto del motor es ilustrativo.
+ * La variante `-legacy` es el correo cuando NO llega el texto del motor
+ * (`composer_mode = legacy`, o el motor falló): sin bajada, contexto,
+ * atención ni asuntos; las viñetas vienen sin titular y los deltas, sin base
+ * mínima.
  */
 
 import { buildDailyMethodologyNote, renderDailyReportHtml, type DailyReportRenderData } from '../packages/shared/src/email/render-daily-report.ts';
-import { formatMetric, formatDelta, formatVelocity } from '../packages/shared/src/format/metrics-display.ts';
+import { formatMetric, formatDelta } from '../packages/shared/src/format/metrics-display.ts';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  SAMPLE_AGENCY,
+  SAMPLE_ATTENTION,
+  SAMPLE_DAILY_SERIES,
+  SAMPLE_INSIGHTS,
+  SAMPLE_ISSUE_TITLES,
+  SAMPLE_LEVEL,
+  SAMPLE_OPEN_ISSUES,
+  SAMPLE_PEAKS,
+  SAMPLE_PERIOD,
+  SAMPLE_PREV_TOTALS,
+  SAMPLE_TOTALS,
+  mockImage,
+} from './lib/preview-sample.ts';
+
+const totals = SAMPLE_TOTALS;
+const prev = SAMPLE_PREV_TOTALS;
+
+// Foto de la nota del día: en producción es la foto de una noticia. Aquí un
+// marcador, para ver el espacio con foto y sin foto.
+const MOCK_HERO = mockImage(1136, 600, 'Foto de la nota del día');
+
+// Con el motor (agentic): base mínima de 30 para el % (positivas 28 → 13 va
+// como diferencia en menciones).
+const minBase = (cur: number, p: number) =>
+  p >= 30 ? formatDelta(cur, p, { kind: 'percent', decimals: 0 }) : formatDelta(cur, p, { kind: 'absolute', decimals: 0 });
 
 const data: DailyReportRenderData = {
-  agencyName: 'Departamento de Desarrollo Económico y Comercio',
-  agencyShortName: 'DDEC',
-  agencyKicker: 'DDEC · Departamento de Desarrollo Económico y Comercio',
-  periodLabel: '29 abr – 5 may 2026',
-  updatedAtLabel: '6 may, 6:00 a.m. AST',
-  totals: { negative: 258, neutral: 259, positive: 42, total: 559 },
-  deltaVsPrev: { negative: 18, neutral: -6, positive: 12 },
-  dailySeries: [
-    { date: '2026-04-28', dayLabel: 'mar 28', negative: 28, neutral: 32, positive: 5 },
-    { date: '2026-04-29', dayLabel: 'mié 29', negative: 35, neutral: 33, positive: 7 },
-    { date: '2026-04-30', dayLabel: 'jue 30', negative: 32, neutral: 38, positive: 6 },
-    { date: '2026-05-01', dayLabel: 'vie 1',  negative: 38, neutral: 36, positive: 5 },
-    { date: '2026-05-02', dayLabel: 'sáb 2',  negative: 30, neutral: 35, positive: 6 },
-    { date: '2026-05-03', dayLabel: 'dom 3',  negative: 38, neutral: 41, positive: 7 },
-    { date: '2026-05-04', dayLabel: 'lun 4',  negative: 57, neutral: 44, positive: 6 },
-  ],
-  topicsTable: [
-    { topic: 'Permisos / Reforma', subtopics: 'Solicitudes pendientes · Demoras', total: 152, negative: 109, neutral: 39, positive: 4 },
-    { topic: 'Gestión del Secretario', subtopics: 'Anuncios · Reuniones', total: 117, negative: 38, neutral: 71, positive: 8 },
-    { topic: 'Desarrollo Empresarial', subtopics: 'Apoyo a pymes', total: 95, negative: 24, neutral: 56, positive: 15 },
-    { topic: 'Críticas / Controversias', subtopics: 'Quejas públicas', total: 71, negative: 65, neutral: 5, positive: 1 },
-    { topic: 'Legislación Económica', subtopics: 'Proyectos · Aprobaciones', total: 48, negative: 9, neutral: 33, positive: 6 },
-    { topic: 'Inversión Extranjera', subtopics: 'Anuncios', total: 28, negative: 2, neutral: 22, positive: 4 },
-    { topic: 'Incentivos Económicos', subtopics: 'Pymes · Convocatorias', total: 24, negative: 4, neutral: 18, positive: 2 },
-    { topic: 'Otros tópicos (3)', subtopics: '', total: 17, negative: 5, neutral: 11, positive: 1, isOther: true },
-    { topic: 'Sin clasificar', subtopics: 'En proceso de clasificación', total: 7, negative: 2, neutral: 4, positive: 1, isUnclassified: true },
-  ],
-  insights: {
-    negative: [
-      'Reclamos por demoras en <strong>incentivos económicos</strong> concentran 138 menciones (84% negativas), con 22% más volumen que la semana previa; los usuarios citan trámites pendientes desde marzo.',
-      'Quejas sobre <strong>permisos y licencias</strong> (94 menciones negativas) señalan que el portal en línea bota errores al subir documentación, especialmente en formularios de renovación.',
-      'En <strong>atención al ciudadano</strong>, 67 menciones reportan llamadas no contestadas y citas reasignadas sin previo aviso — la fuente con más volumen es Twitter/X.',
-    ],
-    neutral: [
-      'Consultas informativas sobre <strong>convocatorias de programas de empleo</strong> alcanzan 38 menciones; predominan preguntas sobre fechas y requisitos, sin carga emocional.',
-      'Medios y cuentas oficiales reportan <strong>comunicados institucionales</strong> de DDEC sobre inversiones programadas para mayo (47 menciones, sentimiento neutro dominante).',
-      'Preguntas recurrentes sobre <strong>uso del portal de trámites en línea</strong> (11 neutrales) apuntan a confusión con el flujo de validación de identidad.',
-    ],
-    positive: [
-      'Reconocimiento al programa <strong>"Empleo Joven 2026"</strong> con 7 menciones positivas; usuarios destacan agilidad en la primera ronda de entrevistas.',
-      'Valoraciones positivas sobre <strong>anuncio de inversión en zona oeste</strong> (7 menciones) — usuarios mencionan expectativa de empleos directos.',
-      'Mención destacada de la página oficial agradeciendo la <strong>extensión de plazo</strong> para incentivos a pymes (2 menciones con engagement alto).',
-    ],
-  },
-  dailySummary: {
-    label: 'Resumen del día · 4 may',
-    headline: 'Los reclamos por permisos empujan el lunes al día más negativo de la semana',
-    highlights: [
-      'Permisos / Reforma sumó <strong>37</strong> menciones el lunes, casi todas quejas por solicitudes detenidas desde marzo.',
-      'La cobertura informativa sobre la gestión del Secretario amortiguó el tono: <strong>28</strong> menciones neutrales en prensa.',
-      'El hilo con más alcance vino de X/Twitter y fue replicado por dos cuentas de medios regionales.',
-    ],
-    paragraph: 'La jornada cerró con <strong>107 menciones</strong>, el volumen más alto de la semana (15% sobre el día anterior). El 53% tuvo carga negativa, empujada por <strong>Permisos / Reforma</strong> (37 menciones) y <strong>Críticas / Controversias</strong> (18). En el lado neutral, la <strong>gestión del Secretario</strong> sumó 28 menciones de cobertura informativa. La conversación se concentró en cuentas de prensa y hilos de X/Twitter.',
-  },
-  // Deltas de sentimiento formateados igual que el lambda (% vs período previo).
+  agencyName: SAMPLE_AGENCY.agencyName,
+  agencyShortName: SAMPLE_AGENCY.agencyShortName,
+  agencyKicker: SAMPLE_AGENCY.agencyKicker,
+  periodLabel: SAMPLE_PERIOD,
+  updatedAtLabel: '7 dic, 6:00 a.m. AST',
+  issueDateLabel: 'lunes 7 dic 2026',
+  totals,
+  deltaVsPrev: { negative: -50, neutral: 82, positive: -54 },
   deltaDisplay: {
-    negative: formatDelta(258, 219, { kind: 'percent', decimals: 0 }),
-    neutral: formatDelta(259, 275, { kind: 'percent', decimals: 0 }),
-    positive: formatDelta(42, 30, { kind: 'percent', decimals: 0 }),
+    negative: minBase(totals.negative, prev.negative),
+    neutral: minBase(totals.neutral, prev.neutral),
+    positive: minBase(totals.positive, prev.positive),
   },
-  // Indicadores compuestos NUMÉRICOS — mismos valores crudos que produce
-  // calculateMetrics (crisis 0–1, bhi 0–1, nss −100..100) formateados por la
-  // capa única + delta vs los 7 días previos con la semántica del dashboard.
-  metrics: {
-    crisis: {
-      display: formatMetric('crisis', 0.36),
-      delta: formatDelta(36, 42, { kind: 'absolute', decimals: 0, suffix: ' pts', invert: true }),
-    },
-    bhi: {
-      display: formatMetric('bhi', 0.59),
-      delta: formatDelta(1 + 0.59 * 9, 1 + 0.55 * 9, { kind: 'absolute', decimals: 1, suffix: '' }),
-    },
-    nss: {
-      display: formatMetric('nss', -14),
-      delta: formatDelta(-14, -9.5, { kind: 'absolute', decimals: 1 }),
-    },
-    polarization: {
-      display: formatMetric('polarization', 46),
-      delta: formatDelta(46, 41, { kind: 'absolute', decimals: 0, suffix: ' pts' }),
-    },
-    velocity: {
-      display: formatVelocity(3.8, 3.2),
-      hint: 'engagement por mención vs período previo',
-    },
-    engagementRate: {
-      display: formatMetric('engagementRate', 2.4),
-      delta: formatDelta(2.4, 2.1, { kind: 'absolute', decimals: 1, suffix: ' pts' }),
-    },
-  },
-  overviewUrl: 'https://citizenecho.com/overview?agency=ddecpr',
-};
-
-
-// Foto de la nota del día: en producción es el og:image de una noticia. Aquí
-// un marcador SVG, para ver el espacio con foto y sin foto.
-const MOCK_HERO = `data:image/svg+xml;utf8,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="1072" height="560"><rect width="100%" height="100%" fill="#D5D8DC"/><text x="50%" y="50%" font-family="Helvetica" font-size="36" fill="#5A616B" text-anchor="middle">Foto de la nota del día</text></svg>',
-)}`;
-
-// Con el motor (agentic): base mínima de 30 para el % (positivas 9 → 42 va
-// como diferencia), chip de composición y nota de metodología.
-const minBase = (cur: number, prev: number) =>
-  prev >= 30 ? formatDelta(cur, prev, { kind: 'percent', decimals: 0 }) : formatDelta(cur, prev, { kind: 'absolute', decimals: 0 });
-const motor: DailyReportRenderData = {
-  ...data,
-  deltaDisplay: { negative: minBase(258, 219), neutral: minBase(259, 275), positive: minBase(42, 9) },
+  dailySeries: SAMPLE_DAILY_SERIES,
+  topicsTable: [
+    { topic: 'Política Partidista y Estatus', subtopics: '', total: 179, secondaryCount: 0, negative: 28, neutral: 149, positive: 2 },
+    { topic: 'Gestión Institucional y Faceta Personal', subtopics: '', total: 134, secondaryCount: 0, negative: 0, neutral: 130, positive: 4 },
+    { topic: 'Energía y Agua', subtopics: '', total: 107, secondaryCount: 0, negative: 11, neutral: 93, positive: 3 },
+    { topic: 'Legislación y Acción Ejecutiva', subtopics: '', total: 104, secondaryCount: 0, negative: 2, neutral: 100, positive: 2 },
+    { topic: 'Economía y Asuntos Fiscales', subtopics: '', total: 64, secondaryCount: 0, negative: 5, neutral: 58, positive: 1 },
+    { topic: 'Otros tópicos (4)', subtopics: '', total: 54, secondaryCount: 0, negative: 19, neutral: 34, positive: 1, isOther: true },
+  ],
+  insights: SAMPLE_INSIGHTS,
   dailySummary: {
-    label: 'Resumen del día · 4 may',
-    headline: 'Solicitantes de permisos reclamaron demoras el lunes y el DDEC respondió en su página',
-    paragraph: 'El lunes hubo <strong>107 menciones</strong>, el día de más volumen de la semana. Varios usuarios reclamaron por solicitudes de permisos detenidas desde marzo y el DDEC publicó una nota con los pasos del trámite.',
+    label: 'Resumen del día · 6 dic',
+    headline: 'González Colón cierra la convención del PNP en Cabo Rojo y reafirma candidatura a 2028',
+    paragraph:
+      'El PNP terminó el domingo en Cabo Rojo su primera convención en el oeste. La gobernadora reafirmó que buscará la reelección y el partido fijó como meta recuperar siete alcaldías de la región, según El Nuevo Día y Noticias de Ponce.',
+    // «También ayer»: los demás hechos del día, cada uno con su titular.
     highlights: [
-      'Un usuario pidió en X la fecha de una cita que le reasignaron.',
-      'Comentarios a la publicación del DDEC del viernes 1 siguieron llegando el lunes.',
+      '<strong>La gobernadora firma trece medidas en tres días</strong> Los cambios tocan licencias de conducir, pagos en efectivo, entrega voluntaria de armas, procedimientos judiciales y plásticos de un solo uso, informó El Vocero.',
+      '<strong>Evalúa retirar fondos de repavimentación a municipios</strong> La gobernadora dijo que contempla quitárselos a los que no los han usado para repavimentar carreteras, reportó Editorial Semana.',
     ],
   },
+  // Indicadores compuestos NUMÉRICOS: los mismos valores crudos que produce
+  // calculateMetrics, formateados por la capa única, con su delta de 7 días.
+  metrics: {
+    crisis: { display: formatMetric('crisis', 0.04), delta: formatDelta(4, 16, { kind: 'absolute', decimals: 0, suffix: ' pts', invert: true }) },
+    bhi: { display: formatMetric('bhi', 0.5) },
+    nss: { display: formatMetric('nss', -8.1), delta: formatDelta(-8.1, -21.8, { kind: 'absolute', decimals: 1 }) },
+  },
+  overviewUrl: `https://citizenecho.com/overview?agency=${SAMPLE_AGENCY.slug}`,
+  heroImage: { url: MOCK_HERO, caption: 'Foto: foronoticioso.com · 6 dic' },
   interpretation: {
     insightsWindowLabel: 'últimos 7 días',
-    composition: { weekPct: 41, prevWeekPct: 28 },
-    methodologyNote: buildDailyMethodologyNote({ periodLabel: data.periodLabel, dayLabel: 'lunes 4 de mayo', minDeltaBase: 30 }),
+    composition: { weekPct: 0, prevWeekPct: 1 },
+    methodologyNote: buildDailyMethodologyNote({ periodLabel: SAMPLE_PERIOD, dayLabel: 'domingo 6 de diciembre', minDeltaBase: 30 }),
+    sustainedLevel: SAMPLE_LEVEL,
+    openIssues: SAMPLE_OPEN_ISSUES,
+    editorial: {
+      deck: 'A las críticas por el evento respondió «hay que ser feliz». El mismo día dijo que evalúa retirar los fondos de repavimentación a los municipios que no los han usado.',
+      context: 'La convención llegó con ausencias: el martes, varios alcaldes del PNP, entre ellos el presidente de la Federación de Alcaldes, confirmaron que no asistirían. A quienes cuestionaron la celebración del evento, la gobernadora les respondió el domingo «hay que ser feliz», reportó CyberNews.',
+      attention: SAMPLE_ATTENTION,
+      issueTitles: SAMPLE_ISSUE_TITLES,
+      peaks: SAMPLE_PEAKS,
+    },
+  },
+};
+
+// Sin foto y con tres viñetas: la impar del final ocupa el ancho completo.
+const sinFoto: DailyReportRenderData = {
+  ...data,
+  heroImage: null,
+  dailySummary: {
+    ...data.dailySummary,
+    highlights: [
+      ...(data.dailySummary.highlights ?? []),
+      '<strong>Mujeres Progresistas ratifica su directiva</strong> La alcaldesa de Vega Alta asumió la presidencia en el Centro de Convenciones de Cabo Rojo, informó El Nuevo Día.',
+    ],
+  },
+};
+
+// Sin el motor: el correo legacy entero. Los deltas van siempre en %, las
+// viñetas no traen titular y no hay interpretación.
+const { interpretation: _omit, issueDateLabel: _omitDate, ...base } = data;
+const legacy: DailyReportRenderData = {
+  ...base,
+  deltaDisplay: {
+    negative: formatDelta(totals.negative, prev.negative, { kind: 'percent', decimals: 0 }),
+    neutral: formatDelta(totals.neutral, prev.neutral, { kind: 'percent', decimals: 0 }),
+    positive: formatDelta(totals.positive, prev.positive, { kind: 'percent', decimals: 0 }),
+  },
+  dailySummary: {
+    label: 'Resumen del día · 6 dic',
+    headline: 'La convención del PNP en Cabo Rojo cierra una semana de tono informativo',
+    paragraph:
+      'El domingo la conversación giró en torno al cierre de la convención del <strong>PNP</strong> en Cabo Rojo, donde la gobernadora reafirmó que buscará la reelección. La cobertura fue mayormente informativa, con El Nuevo Día y Noticias de Ponce entre los medios que la reseñaron.',
+    highlights: [
+      'La firma de medidas de la semana se mantuvo en la conversación con cobertura neutral de El Vocero.',
+      'El comentario sobre los fondos de repavimentación de los municipios lo recogió Editorial Semana.',
+    ],
   },
 };
 
 const repoRoot = join(__dirname, '..');
 const variants: Array<{ file: string; data: DailyReportRenderData }> = [
-  { file: 'daily-report-preview.html', data: { ...data, heroImage: { url: MOCK_HERO, caption: 'Foto: ElNuevoDia.com · 4 may' } } },
-  { file: 'daily-report-preview-sin-foto.html', data },
-  { file: 'daily-report-preview-motor.html', data: { ...motor, heroImage: { url: MOCK_HERO, caption: 'Foto: ElNuevoDia.com · 4 may' } } },
+  { file: 'daily-report-preview.html', data },
+  { file: 'daily-report-preview-sin-foto.html', data: sinFoto },
+  { file: 'daily-report-preview-legacy.html', data: legacy },
 ];
 for (const v of variants) {
   const html = renderDailyReportHtml(v.data);

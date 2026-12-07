@@ -1,4 +1,4 @@
-import { buildSustainedLevel, compose, type ComposerLlm, type ComposerLlmRequest } from '@eco/shared';
+import { buildFactPackage, buildSustainedLevel, compose, type ComposerLlm, type ComposerLlmRequest, type OpenIssuesResult } from '@eco/shared';
 import { fixtureInput } from '../../packages/shared/src/composer/test-fixtures';
 import { planDailyText } from '../lambda/weekly-report/composer-mode';
 import { compositionStatus, type StoredComposition } from '../lambda/weekly-report/compositions-store';
@@ -7,6 +7,7 @@ import {
   draftToDailyText,
   evaluateStoredComposition,
   isSendableComposition,
+  toEditorialText,
   trimGroups,
 } from '../lambda/weekly-report/daily-composer';
 
@@ -19,11 +20,18 @@ const FINDINGS = {
   threads: [{ id: 't1', what: 'Usuarios preguntaron por la panadería', evidence: ['D1'], kind: 'reaccion_tardia_a_publicacion_anterior', origin_day: 'lunes 26 de octubre' }],
   week: { negative: [], neutral: [], positive: [] },
 };
+// Borrador de un correo «Primera plana»: sin cifras ni marcadores; la viñeta abre con su titular.
+const PARAGRAPH = 'Varios usuarios preguntaron el domingo por la panadería que el DDEC destacó el lunes 26.';
 const DRAFT = {
   headline: 'Comentarios tardíos a la publicación del lunes 26 dominaron el domingo',
-  paragraph: 'El domingo hubo {{day_total}} menciones. Varios usuarios preguntaron por la panadería.',
-  highlights: ['Un usuario preguntó la dirección.'],
-  insights: { negative: [], neutral: ['La serie del Mes de la Manufactura concentró la semana.'], positive: [] },
+  deck: 'Un usuario preguntó la dirección de la panadería.',
+  paragraph: PARAGRAPH,
+  context: '',
+  highlights: ['<strong>Un usuario preguntó la dirección</strong> El comentario llegó el domingo a la publicación del lunes 26.'],
+  insights: { negative: [], neutral: ['Usuarios en Facebook preguntaron por la panadería del Mes de la Manufactura.'], positive: [] },
+  attention: '',
+  issues: [],
+  peaks: [],
 };
 const fast = { sleep: async () => {}, backoffMs: 0 };
 
@@ -51,15 +59,28 @@ async function storedFrom(input = fixtureInput()): Promise<StoredComposition> {
 }
 
 describe('composición guardada vs datos del envío', () => {
-  test('sin cambios en las cifras citadas: fresh, mismo texto', async () => {
+  test('sin cambios: fresh, mismo texto', async () => {
     const stored = await storedFrom();
     const ev = evaluateStoredComposition(stored, fixtureInput(), WINDOW);
     expect(ev.state).toBe('fresh');
-    expect(ev.final?.paragraph).toBe('El domingo hubo 64 menciones. Varios usuarios preguntaron por la panadería.');
+    expect(ev.final?.paragraph).toBe(PARAGRAPH);
+    expect(ev.final?.deck).toBe(DRAFT.deck);
   });
 
-  test('el re-relleno conserva el nivel que añadió el código (INT-01)', async () => {
-    // El corrector deja una variación sin nivel: `compose` añade el nivel por código.
+  test('Primera plana: el Diario no cita cifras, así que una llegada tardía (chica o grande) no lo mueve', async () => {
+    const stored = await storedFrom();
+    for (const extra of [2, 40]) {
+      const later = fixtureInput();
+      later.dailySeries = later.dailySeries.map((d) => (d.date === '2026-11-01' ? { ...d, negative: d.negative + extra } : d));
+      const ev = evaluateStoredComposition(stored, later, WINDOW);
+      expect(ev.state).toBe('fresh');
+      expect(ev.changed).toEqual({});
+      expect(ev.final).toEqual(stored.composition.final);
+    }
+  });
+
+  test('una variación del volumen no recibe el nivel: se quita, y el guardado no cita ningún hecho', async () => {
+    // Antes (INT-01) el código añadía el nivel a 14 y 28 días junto a la variación.
     const withLevel = () => {
       const i = fixtureInput();
       const series = Array.from({ length: 28 }, (_, k) => ({
@@ -67,7 +88,7 @@ describe('composición guardada vs datos del envío', () => {
       }));
       return { ...i, sustainedLevel: buildSustainedLevel(series, '2026-11-01') };
     };
-    const bad = { ...DRAFT, paragraph: 'El domingo el volumen bajó a {{day_total}} menciones.' };
+    const bad = { ...DRAFT, paragraph: `El domingo el volumen bajó a {{day_total}} menciones. ${PARAGRAPH}` };
     const llm: ComposerLlm = {
       async invokeTool(req) {
         if (req.role === 'analyst') return FINDINGS;
@@ -77,35 +98,34 @@ describe('composición guardada vs datos del envío', () => {
       },
     };
     const r = await compose('daily', withLevel(), { llm, dryRun: true, ...fast });
-    expect(r.final.paragraph).toBe('El domingo el volumen bajó a 64 menciones. A 14 días el 65 % de las menciones es negativo y a 28 días el 65 %.');
-    expect(r.composition.warnings.filter((w) => w.type === 'direccion_sin_nivel')).toEqual([]);
+    expect(r.final.paragraph).toBe(PARAGRAPH);
+    expect(JSON.stringify(r.final)).not.toMatch(/14 días|28 días|%/);
+    expect(r.composition.residualCodeProblems).toEqual([]);
     const stored: StoredComposition = { agencyId: 'ag', reportType: 'daily', periodEnd: '2026-11-01', composerVersion: r.composition.composerVersion, composition: r.composition, status: compositionStatus(r.composition), createdAt: null };
     const later = withLevel();
     later.dailySeries = later.dailySeries.map((d) => (d.date === '2026-11-01' ? { ...d, neutral: d.neutral + 2 } : d));
     const ev = evaluateStoredComposition(stored, later, WINDOW);
-    expect(ev.state).toBe('refreshable');
-    expect(ev.final?.paragraph).toBe('El domingo el volumen bajó a 66 menciones. A 14 días el 65 % de las menciones es negativo y a 28 días el 65 %.');
+    // El marcador del borrador se quitó antes de enviar: su cifra ya no cuenta.
+    expect(ev.state).toBe('fresh');
+    expect(ev.final?.paragraph).toBe(PARAGRAPH);
   });
 
-  test('una llegada tardía mueve la cifra citada: se re-rellena por código', async () => {
+  test('otra ventana, degradada, sin fila o de un motor anterior al modo editorial: missing (se recompone)', async () => {
     const stored = await storedFrom();
-    const later = fixtureInput();
-    later.dailySeries = later.dailySeries.map((d) => (d.date === '2026-11-01' ? { ...d, neutral: d.neutral + 2 } : d));
-    const ev = evaluateStoredComposition(stored, later, WINDOW);
-    expect(ev.state).toBe('refreshable');
-    expect(ev.changed.day_total).toEqual([64, 66]);
-    expect(ev.final?.paragraph).toBe('El domingo hubo 66 menciones. Varios usuarios preguntaron por la panadería.');
-    expect(ev.final?.headline).toBe(DRAFT.headline);
-  });
-
-  test('cambio grande: stale (recomponer); otra ventana o degradada: missing', async () => {
-    const stored = await storedFrom();
-    const big = fixtureInput();
-    big.dailySeries = big.dailySeries.map((d) => (d.date === '2026-11-01' ? { ...d, negative: d.negative + 40 } : d));
-    expect(evaluateStoredComposition(stored, big, WINDOW).state).toBe('stale');
     expect(evaluateStoredComposition(stored, fixtureInput(), { ...WINDOW, endYmd: '2026-11-02' }).state).toBe('missing');
     expect(evaluateStoredComposition({ ...stored, status: 'degraded' }, fixtureInput(), WINDOW).state).toBe('missing');
     expect(evaluateStoredComposition(null, fixtureInput(), WINDOW).state).toBe('missing');
+    // Composición del motor 1.4.0: sin bajada, contexto, atención, asuntos ni días pico, y con cifras en la prosa.
+    const legacyDraft = { headline: DRAFT.headline, paragraph: 'El domingo hubo {{day_total}} menciones.', highlights: [], insights: { negative: [], neutral: [], positive: [] } };
+    const old = {
+      ...stored,
+      composerVersion: 'composer-1.4.0',
+      composition: { ...stored.composition, composerVersion: 'composer-1.4.0', draft1Raw: legacyDraft, draft2Raw: null, final: { ...legacyDraft, paragraph: 'El domingo hubo 64 menciones.' } },
+    } as StoredComposition;
+    const ev = evaluateStoredComposition(old, fixtureInput(), WINDOW);
+    expect(ev.state).toBe('missing');
+    expect(ev.reason).toMatch(/motor anterior al modo editorial/);
+    expect(planDailyText({ mode: 'agentic', dryRun: false, stored: ev.state, remainingMs: 800_000 })).toMatchObject({ text: 'composer', compose: 'now' });
   });
 });
 
@@ -151,6 +171,52 @@ describe('forma del texto para el render', () => {
     expect(t.paragraph).toBe('Hubo <strong>64</strong> menciones.');
     expect(t.highlights).toEqual(['a', 'b', 'c', 'd']);
     expect(t.insights).toEqual({ negative: ['x', 'y'], neutral: [], positive: ['p'] });
+    // Un borrador sin los bloques editoriales (motor anterior): sin `editorial`.
+    expect(t.editorial).toBeNull();
+    expect(toEditorialText(t.editorial, {}, null)).toBeNull();
+  });
+
+  test('Primera plana: el texto entregable lleva bajada, contexto, atención, asuntos (en su sitio) y días pico', () => {
+    const t = draftToDailyText({
+      headline: 'La gobernadora firmó trece medidas', paragraph: 'P.', highlights: [], insights: { negative: [], neutral: [], positive: [] },
+      deck: ' Bajada. ', context: '', attention: 'Tener a mano el informe.',
+      issues: ['Salida de LUMA: quién operará la red', '', 'Convención del PNP: fecha de la primaria'],
+      peaks: ['Martes 1: el Senado cita al secretario.', '  ', 'Viernes 4: la gobernadora firma las medidas.'],
+    });
+    expect(t.editorial).toEqual({
+      deck: 'Bajada.', context: '', attention: 'Tener a mano el informe.',
+      // El hueco del asunto 2 se conserva: cada línea es de SU asunto.
+      issues: ['Salida de LUMA: quién operará la red', '', 'Convención del PNP: fecha de la primaria'],
+      peaks: ['Martes 1: el Senado cita al secretario.', 'Viernes 4: la gobernadora firma las medidas.'],
+    });
+  });
+
+  test('issueTitles queda alineado con la tabla de asuntos que se envía, aunque haya cambiado de orden', () => {
+    const issue = (name: string) => ({
+      id: name, name, lead: null, narrativeIds: ['n'], week: 20, prevWeek: 10, negWeek: 2, posWeek: 1, negPct: 10,
+      openSince: '2026-10-20', firstEverDay: '2026-10-20', daysOpen: 13, reopened: false, lastDay: '2026-11-01', stage: 'steady', voice: null, voices: 3, score: 22,
+    });
+    const table = (names: string[]) => ({
+      agency: { slug: 'gobernadora', name: 'Gobernadora', short: 'GOB', article: 'la' }, asOf: '2026-11-01',
+      windows: { week: { from: '2026-10-26', to: '2026-11-01' }, prevWeek: { from: '2026-10-19', to: '2026-10-25' } },
+      issues: names.map(issue), openCount: names.length, coverage: { weekTotal: 100, inIssues: 60, pct: 60 },
+      thresholds: { minWeek: 5, recentDays: 3, gapDays: 14, max: 3 },
+    }) as unknown as OpenIssuesResult;
+    const composed = table(['González anuncia sustitución de LUMA', 'Jennifer Barreto Miss Universe 2026', 'Convención PNP']);
+    // Los hechos archivados de la composición llevan el nombre de cada asunto en su etiqueta.
+    const facts = buildFactPackage({ ...fixtureInput(), openIssues: composed }).facts;
+    const blocks = { deck: 'Bajada.', context: '', attention: '', issues: ['Salida de LUMA: quién operará la red', '', 'Convención del PNP: fecha de la primaria'], peaks: [] };
+    // Misma tabla al enviar: mismos índices, null donde no hay texto.
+    expect(toEditorialText(blocks, facts, composed)).toEqual({
+      deck: 'Bajada.', context: null, attention: null,
+      issueTitles: ['Salida de LUMA: quién operará la red', null, 'Convención del PNP: fecha de la primaria'],
+      peaks: [],
+    });
+    // Entre las 4 y las 6 AM la tabla cambió: entró un asunto y los otros se movieron.
+    const sent = table(['Convención PNP', 'Asunto que entró tarde', 'González anuncia sustitución de LUMA']);
+    expect(toEditorialText(blocks, facts, sent)?.issueTitles).toEqual(['Convención del PNP: fecha de la primaria', null, 'Salida de LUMA: quién operará la red']);
+    // Sin tabla (la carga falló): sin títulos.
+    expect(toEditorialText(blocks, facts, null)?.issueTitles).toEqual([]);
   });
 
   test('trimGroups corta por el final y conserva la numeración', () => {

@@ -20,7 +20,7 @@ import { formatLongDay } from '../format-period';
 import type { OpenIssue, OpenIssuesResult, OpenIssueStage } from '../narratives/open-issues';
 import type { SustainedLevel, SustainedWindow } from '../narratives/sustained-level';
 import { listDraftUnits, mapDraft } from './lint';
-import { splitSentences, type SafetyNetLogEntry } from './safety-net';
+import { pruneSentences, splitSentences, type SafetyNetLogEntry } from './safety-net';
 import type { CodeDefect, Draft, Fact } from './types';
 
 const fact = (id: string, value: number, display: string, label: string): Fact => ({ id, value, display, label });
@@ -88,7 +88,12 @@ export function openIssueFacts(issues: OpenIssuesResult | null | undefined): Fac
  * Bloques «NIVEL SOSTENIDO» y «ASUNTOS ABIERTOS» del prompt. Sin cifras
  * propias: cada cifra va con su marcador. Vacío si no hay ninguno de los dos.
  */
-export function interpretationContext(level: SustainedLevel | null | undefined, issues: OpenIssuesResult | null | undefined): string {
+export function interpretationContext(
+  level: SustainedLevel | null | undefined,
+  issues: OpenIssuesResult | null | undefined,
+  opts: { editorial?: boolean } = {},
+): string {
+  if (opts.editorial) return editorialInterpretationContext(level, issues);
   const lines: string[] = [];
   const hasLevel = sustainedLevelFacts(level).length > 0;
   if (level && hasLevel) {
@@ -123,6 +128,40 @@ export function interpretationContext(level: SustainedLevel | null | undefined, 
     });
     if (list.length) {
       lines.push('- La etapa «baja» o «sube» de un asunto habla solo de su volumen; léela junto a su % de negativas. Un asunto con más de tres días abierto no es «nuevo» ni «de hoy»: di cuántos días lleva con su marcador.');
+    }
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Los mismos dos bloques para un correo editorial («Primera plana»). El nivel
+ * y las cifras de cada asunto ya salen en su tarjeta y en su tabla: aquí el
+ * redactor recibe solo el veredicto del nivel (para la regla de «no se
+ * calma») y la lista ORDENADA de asuntos, que es la que fija el orden del
+ * bloque `issues`.
+ */
+function editorialInterpretationContext(level: SustainedLevel | null | undefined, issues: OpenIssuesResult | null | undefined): string {
+  const lines: string[] = [];
+  if (level && sustainedLevelFacts(level).length > 0) {
+    const verdict = level.sustained === null ? 'NO SE PUEDE DECIR (falta base)' : level.sustained ? 'SÍ' : 'NO';
+    lines.push(
+      'NIVEL SOSTENIDO (calculado por código; el correo lo muestra en su propia tarjeta: no lo escribas en el texto):',
+      `- ¿Nivel sostenido? ${verdict}.`,
+      '- Con «SÍ», ningún bloque (tampoco el titular) dice que la conversación, la crítica o la situación mejora, se calma, cede, pierde fuerza o va bajando.',
+    );
+  }
+  if (issues) {
+    const list = issues.issues.slice(0, 3);
+    if (lines.length) lines.push('');
+    lines.push('ASUNTOS ABIERTOS (calculados por código; el correo los muestra en una tabla con sus cifras: no las repitas):');
+    if (!list.length) lines.push('- Ninguno esta semana: el bloque issues va con lista vacía.');
+    list.forEach((i, k) => {
+      const lead = i.lead ? ` · lo más activo: «${i.lead.name}»` : '';
+      const voice = i.voice ? ` · voz que más lo empuja: ${voiceLabel(i)}` : '';
+      lines.push(`- asunto ${k + 1}: «${i.name}»${lead} · abierto desde el ${formatLongDay(i.openSince)}${i.reopened ? ' (reabierto)' : ''}${voice}.`);
+    });
+    if (list.length) {
+      lines.push(`- El bloque issues lleva ${list.length === 1 ? 'una línea' : `${list.length} líneas`}, EN ESTE MISMO ORDEN: la primera habla del asunto 1${list.length > 1 ? ', la segunda del asunto 2' : ''}${list.length > 2 ? ', la tercera del asunto 3' : ''}. El nombre entre comillas es el nombre interno del asunto: en tu línea escribe un tema que entienda alguien de fuera.`);
     }
   }
   return lines.join('\n');
@@ -204,6 +243,13 @@ export interface LevelLintContext {
   facts: Record<string, Fact>;
   /** Veredicto de `buildSustainedLevel`. */
   sustained: boolean | null | undefined;
+  /**
+   * Correos «Primera plana»: el redactor ya no escribe variaciones, así que no
+   * hay `direccion_sin_nivel` ni se añade el nivel (una oración que dice que
+   * algo sube o baja es `cifra_en_prosa` y la quita `enforceEditorial`). Se
+   * conserva la regla de «no se calma» con nivel sostenido.
+   */
+  editorial?: boolean;
 }
 
 /**
@@ -248,7 +294,7 @@ export function directionLevelDefects(raw: Draft, ctx: LevelLintContext): CodeDe
         out.push({ where: u.where, type: 'mejora_con_nivel_sostenido', quote: phrase, severity: 'soft' });
       }
     }
-    if (u.kind === 'headline') continue;
+    if (u.kind === 'headline' || ctx.editorial) continue;
     const d = unitDirectionDefect(text, required);
     if (d) out.push({ where: u.where, type: 'direccion_sin_nivel', quote: d.quote, severity: 'soft' });
   }
@@ -294,6 +340,20 @@ export function enforceLevelRules(raw: Draft, ctx: LevelLintContext): { draft: D
   if (!defects.length) return { draft: raw, log: [] };
   const required = LEVEL_MARKERS.filter((id) => ctx.facts[id]);
   const log: SafetyNetLogEntry[] = [];
+  if (ctx.editorial) {
+    // Solo queda la regla de calma, con la poda por tipo de bloque: una viñeta
+    // conserva su titular, la atención es todo o nada y un asunto queda en ''.
+    const draft = mapDraft(raw, (text, where, kind) => {
+      const calm = defects.filter((d) => d.where === where && d.type === 'mejora_con_nivel_sostenido');
+      if (!calm.length) return text;
+      const out = kind === 'headline'
+        ? ''
+        : pruneSentences(text, kind, (s) => calm.filter((d) => hasPhrase(s, d.quote)), { editorial: true }).text;
+      log.push({ action: 'frase_removida', where, text, after: out, reasons: calm });
+      return out;
+    });
+    return { draft, log };
+  }
   const draft = mapDraft(raw, (text, where, kind) => {
     const mine = defects.filter((d) => d.where === where);
     if (!mine.length) return text;

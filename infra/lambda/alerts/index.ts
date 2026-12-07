@@ -4,8 +4,9 @@
  * Evalúa las reglas configuradas en `alert_rules` (sentimiento negativo,
  * keyword, pico de volumen) contra cada mención encolada por el processor y
  * envía el correo de alerta con el template compartido de @eco/shared
- * (render-simple-alert): asunto "[Alerta] SIGLAS · regla", etiqueta ámbar,
- * datos clave en números y la mención que la detonó (con su imagen si trae).
+ * (render-simple-alert): asunto "[Alerta] SIGLAS · regla", franja ámbar, el
+ * hecho de la mención como titular, la mención que la detonó (con su imagen
+ * si trae) y los datos clave en números.
  *
  * (Las alertas de crisis y de umbral de métrica viven en
  * eco-metrics-calculator — mismos chrome y convención de asunto.)
@@ -23,10 +24,14 @@ import {
   validateImageUrl,
   type SimpleAlertRenderData,
   inCooldown,
+  isKnownSourceKey,
   keywordList,
   mentionRuleCooldownHours,
   negativeShareParams,
   negativeShareTriggered,
+  sourceKey,
+  sourceLabel,
+  TOPICS_BY_AGENCY,
   volumeSpikeParams,
 } from '@eco/shared';
 
@@ -35,7 +40,7 @@ const sm = new SecretsManagerClient({});
 
 const DB_SECRET_ARN = process.env.DB_SECRET_ARN!;
 const SES_FROM_EMAIL = process.env.SES_FROM_EMAIL ?? 'alerts@citizenecho.com';
-const SES_FROM_NAME = process.env.SES_FROM_NAME ?? 'ECO Radar';
+const SES_FROM_NAME = process.env.SES_FROM_NAME ?? 'Radar by Citizen Echo';
 const DASHBOARD_BASE_URL = process.env.DASHBOARD_BASE_URL ?? 'https://citizenecho.com';
 const ALERT_TIMEZONE = 'America/Puerto_Rico';
 
@@ -204,8 +209,11 @@ async function evaluateAlertRules(pgClient: any, alert: AlertMessage): Promise<v
         const mention = mentionResult.rows[0];
         const mentionImage = mention ? await mentionImageUrl(mention) : null;
 
+        // Nombre del tópico tal como lo ve el cliente en el dashboard; si el
+        // slug no está en el catálogo de la agencia, el slug sin guiones.
+        const topicCatalog = new Map((TOPICS_BY_AGENCY[agency.slug] ?? []).map((t) => [t.slug, t.name]));
         const topicNames = alert.topics
-          .map((t) => t.topic_slug.replace(/-/g, ' '))
+          .map((t) => topicCatalog.get(t.topic_slug) ?? t.topic_slug.replace(/-/g, ' '))
           .join(', ');
 
         const html = renderSimpleAlertHtml(
@@ -284,10 +292,15 @@ function buildRuleAlertRenderData(
     if (alert.emotions?.length) facts.push({ label: 'Emociones', value: alert.emotions.join(' · ') });
 
     if (mention) {
+      const snippet = String(mention.snippet ?? '').trim();
+      const network = sourceKey(mention.page_type);
       mentionCard = {
         sourceLabel: mention.content_source_name ?? mention.domain ?? mention.page_type ?? 'Fuente desconocida',
+        // Red o tipo de fuente (Instagram, Noticias…), solo si se reconoce.
+        networkLabel: isKnownSourceKey(network) ? sourceLabel(network) : null,
         title: mention.title ?? null,
-        snippet: String(mention.snippet ?? '').slice(0, 280),
+        // Va como cita: si se corta, lo dice con puntos suspensivos.
+        snippet: snippet.length > 280 ? `${snippet.slice(0, 280).trimEnd()}…` : snippet,
         url: mention.url ?? null,
         publishedAtLabel: mention.published_at ? formatUpdatedAtLabel(new Date(mention.published_at), ALERT_TIMEZONE) : null,
         imageUrl: mentionImage,
@@ -295,12 +308,19 @@ function buildRuleAlertRenderData(
     }
   }
 
+  // El resumen de la mención es el TITULAR del correo (el nombre de la regla
+  // pasa al antetítulo y a los datos). Solo aplica a las reglas por mención.
+  const summary = mentionCard && typeof mention?.nlp_summary === 'string' && mention.nlp_summary.trim().length > 0
+    ? mention.nlp_summary.trim()
+    : null;
+
   return {
     agencyName: agency.name,
     agencyShortName: agencyShortName(agency.slug),
     ruleName,
     detectedAtLabel: formatUpdatedAtLabel(new Date(), ALERT_TIMEZONE),
     leadHtml,
+    summary,
     facts,
     mention: mentionCard,
     dashboardUrl: `${DASHBOARD_BASE_URL}/dashboard?agency=${agency.slug}`,
