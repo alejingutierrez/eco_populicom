@@ -11,7 +11,7 @@
 import { splitSentences } from './safety-net';
 import type { Draft } from './types';
 
-export const ABSENCE_RE = /(?<![\p{L}])(no\s+consta(?:n|ba|ron)?|sin\s+que\s+conste|no\s+(?:se\s+)?registr[oó]|sin\s+continuidad|sin\s+(?:nuev[oa]s?|m[aá]s)\s+(?:referencias?|menciones|publicaciones|reacciones|noticias|declaraciones)|no\s+hubo|no\s+se\s+(?:inform[oó]|precis[oó]|aclar[oó]|ha\s+informado|ha\s+precisado)|no\s+hay\s+(?:información|datos|constancia))(?![\p{L}])/iu;
+export const ABSENCE_RE = /(?<![\p{L}])(no\s+consta(?:n|ba|ron)?|sin\s+que\s+conste|no\s+(?:se\s+)?registr[oó]|sin\s+continuidad|sin\s+(?:nuev[oa]s?|m[aá]s)\s+(?:referencias?|menciones|publicaciones|reacciones|noticias|declaraciones)|no\s+hubo|(?:cerr[oó]|termin[oó]|transcurri[oó]|pas[oó])\s+sin(?![\p{L}])|sin\s+(?:noticias|novedades|actividad|publicaciones|cobertura|reacciones|críticas)(?:\s+(?:propias|nuevas))?|no\s+se\s+(?:inform[oó]|precis[oó]|aclar[oó]|ha\s+informado|ha\s+precisado)|no\s+hay\s+(?:información|datos|constancia))(?![\p{L}])/iu;
 
 const plain = (s: string) => s.replace(/<[^>]+>/g, '');
 const hasAbsence = (s: string) => ABSENCE_RE.test(plain(s));
