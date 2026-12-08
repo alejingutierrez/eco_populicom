@@ -9314,6 +9314,114 @@ function ExecThemesScreen({ period, title, Themes, Fallback, headlines }) {
     </ExecStateWrap>
   );
 }
+// --------------------------------------------------------------------
+// Pulso ciudadano — la portada del gabinete (8-dic-2026). Las SEIS categorías
+// ciudadanas, siempre las seis y en su orden, cada una con la pregunta que
+// contesta, su índice de salud, su sentimiento, su riesgo de crisis y las
+// agencias que la mueven. Sale de `data.citizenPulse` (lib/exec/citizen-pulse.ts):
+// misma fórmula que las tejas de agencia, sobre las menciones de la categoría
+// (todas las fuentes, no solo redes; por eso no coincide con Tabla/Sala/Radar).
+// --------------------------------------------------------------------
+const PULSO_PILL = { pos: 'pill-pos', neg: 'pill-neg', warn: 'pill-warn', accent: 'pill-neu', neutral: 'pill-neu' };
+
+function PulsoCard({ c, index, data }) {
+  const empty = c.total === 0;
+  const hasIdx = c.bhi != null;
+  const cb = hasIdx && c.crisisBand ? crisisBandPill(c.crisisBand) : { cls: 'pill-neu', color: 'var(--text-3)', label: '—' };
+  const bhiTone = c.display.bhi.tone;
+  const edge = !hasIdx ? 'var(--hairline)' : cb.cls === 'pill-neg' ? 'var(--neg)' : cb.cls === 'pill-warn' ? 'var(--warn)' : 'var(--pos)';
+  const bhiNum = hasIdx ? String(c.display.bhi.value || '').replace(/\s*\/\s*10$/, '') : '—';
+  const pct = hasIdx && c.crisis != null ? Math.max(0, Math.min(100, Math.round(c.crisis * 100))) : 0;
+  const label = { fontSize: 'var(--fs-overline)', color: 'var(--text-3)', textTransform: 'uppercase', fontFamily: 'var(--ff-mono)', letterSpacing: 'var(--tracking-overline)' };
+  return (
+    <div className="card" style={{ padding: 'var(--sp-4) var(--sp-5)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderLeft: `3px solid ${edge}`, opacity: empty ? 0.85 : 1 }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--sp-3)' }}>
+        <span className="mono" style={{ ...label, paddingTop: 4 }}>{String(index + 1).padStart(2, '0')}</span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+          <span style={{ fontSize: 'var(--fs-title-md)', fontWeight: 700, lineHeight: 1.15 }}>{c.name}</span>
+          <span style={{ fontSize: 'var(--fs-body)', fontStyle: 'italic', color: 'var(--accent)' }}>{c.question}</span>
+        </div>
+        {hasIdx && <span className={`pill ${PULSO_PILL[bhiTone] || 'pill-neu'}`} style={{ marginLeft: 'auto', flex: 'none', fontSize: 'var(--fs-overline)', padding: '2px 8px', textTransform: 'uppercase' }}>{c.display.bhi.word}</span>}
+      </div>
+
+      {empty ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>
+          <b style={{ color: 'var(--text)' }}>Sin menciones en este periodo</b>
+          <span>Ninguna agencia conectada la alimenta todavía. La cubrirán: {c.covers}.</span>
+        </div>
+      ) : (
+        <React.Fragment>
+          <div style={{ display: 'flex', alignItems: 'stretch', gap: 'var(--sp-5)' }}>
+            <div style={{ flex: 'none', minWidth: 92 }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
+                <span className="num" style={{ fontSize: 'var(--fs-display-lg)', fontWeight: 600, lineHeight: 0.95, color: hasIdx ? execToneColor(bhiTone) : 'var(--text-3)' }}>{bhiNum}</span>
+                {hasIdx && <span className="num" style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-3)' }}>/ 10</span>}
+              </div>
+              <div style={{ ...label, marginTop: 'var(--sp-1)' }}>Índice de salud</div>
+            </div>
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', justifyContent: 'center' }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 'var(--sp-2)' }}>
+                <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>Sentimiento</span>
+                <span className="num" style={{ fontSize: 'var(--fs-body)', fontWeight: 600, color: c.nss == null ? 'var(--text-3)' : c.nss < 0 ? 'var(--neg)' : c.nss > 0 ? 'var(--pos)' : 'var(--text-2)' }}>{c.display.nss.value || '—'}</span>
+              </div>
+              <div role="img" aria-label={`${exNum(c.positive)} positivas, ${exNum(c.neutral)} neutrales, ${exNum(c.negative)} negativas`}>
+                <SentimentSplitBar pos={c.positive} neu={c.neutral} neg={c.negative} height={7} />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)' }}>
+                <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>Riesgo de crisis</span>
+                {hasIdx
+                  ? <span style={{ fontSize: 'var(--fs-body-sm)', fontWeight: 600, color: cb.color }}><span className="num">{c.display.crisis.value || '—'}</span> · {cb.label}</span>
+                  : <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-3)' }}>—</span>}
+              </div>
+              {hasIdx && (
+                <div aria-hidden="true" style={{ position: 'relative', height: 4, borderRadius: 2, background: 'color-mix(in oklab, var(--text-3) 18%, transparent)' }}>
+                  <div style={{ position: 'absolute', inset: 0, width: `${pct}%`, borderRadius: 2, background: cb.color }} />
+                </div>
+              )}
+            </div>
+          </div>
+          {c.lowSample && <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>Muestra pequeña: con menos de 20 menciones no se publican los índices.</span>}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-15)', borderTop: '1px solid var(--hairline)', paddingTop: 'var(--sp-2)' }}>
+            <span style={label}>Agencias que la mueven · {exNum(c.total)} menciones</span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1) var(--sp-3)' }}>
+              {c.agencies.map((a) => (
+                <span key={a.slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-15)', fontSize: 'var(--fs-body-sm)', color: 'var(--text)' }}>
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--accent)', display: 'inline-block' }} />
+                  {exAgencyLabel(data, a.slug, a.label)} <span className="num" style={{ color: 'var(--text-3)' }}>{exNum(a.n)}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        </React.Fragment>
+      )}
+    </div>
+  );
+}
+
+function PulsoScreen({ period }) {
+  const { data, loading, error } = useExecOverview(period);
+  if (!loading && !error && data && !data.citizenPulse) return <SalaScreen period={period} />;
+  return (
+    <ExecStateWrap loading={loading} error={error} data={data} empty={data && (!data.agencies || data.agencies.length === 0)}>
+      {data && data.citizenPulse && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
+          <ExecCompositeStrip composite={data.composite} agencyCount={(data.agencies || []).filter((a) => a.dataState === 'ok').length} />
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+            <span className="section-eyebrow">Las seis preguntas del ciudadano · {data.periodLabel}</span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))', gap: 'var(--sp-4)' }}>
+            {data.citizenPulse.categories.map((c, i) => <PulsoCard key={c.key} c={c} index={i} data={data} />)}
+          </div>
+          <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>
+            Cada categoría reúne las menciones de las agencias conectadas cuyos temas le corresponden, en prensa y redes, y se mide con la misma fórmula que cada agencia. Una mención que toca dos categorías cuenta en las dos, así que las seis no suman el total de arriba.
+          </span>
+          <ExecAgencyStrip data={data} />
+        </div>
+      )}
+    </ExecStateWrap>
+  );
+}
+
 function TablaScreen({ period }) { return <ExecThemesScreen period={period} Themes={TablaTemas} Fallback={TablaAgenciasScreen} headlines />; }
 function SalaScreen({ period }) { return <ExecThemesScreen period={period} Themes={SalaTemas} Fallback={SalaAgenciasScreen} headlines />; }
 function RadarScreen({ period }) { return <ExecThemesScreen period={period} Themes={RadarTemas} Fallback={RadarAgenciasScreen} />; }
@@ -9658,4 +9766,4 @@ function RadarAgenciasScreen({ period }) {
   );
 }
 
-window.ECO_SCREENS = { OverviewScreen, DashboardScreen, MentionsScreen, SearchScreen, SentimentScreen, TopicsScreen, GeographyScreen, AlertsScreen, SettingsScreen, NarrativeScreen, TablaScreen, SalaScreen, RadarScreen };
+window.ECO_SCREENS = { OverviewScreen, DashboardScreen, MentionsScreen, SearchScreen, SentimentScreen, TopicsScreen, GeographyScreen, AlertsScreen, SettingsScreen, NarrativeScreen, PulsoScreen, TablaScreen, SalaScreen, RadarScreen };

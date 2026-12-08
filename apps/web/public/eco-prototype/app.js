@@ -105,6 +105,7 @@ const PATH_TO_SCREEN = {
   '/settings': 'settings',
   '/narrative': 'narrative',
   // Vista ejecutiva multi-agencia (solo cuando agency === '__all__').
+  '/exec/pulso': 'exec-pulso',
   '/exec/tabla': 'exec-tabla',
   '/exec/sala': 'exec-sala',
   '/exec/radar': 'exec-radar',
@@ -120,6 +121,7 @@ const SCREEN_TO_PATH = {
   alerts: '/alerts',
   settings: '/settings',
   narrative: '/narrative',
+  'exec-pulso': '/exec/pulso',
   'exec-tabla': '/exec/tabla',
   'exec-sala': '/exec/sala',
   'exec-radar': '/exec/radar',
@@ -217,6 +219,7 @@ const SCREEN_META = {
   alerts:    { label: 'Alertas',       eyebrow: 'Reglas y vigilancia activa' },
   settings:  { label: 'Configuración', eyebrow: 'Usuarios y plantillas' },
   search:    { label: 'Búsqueda',      eyebrow: 'Resultados en todas las menciones' },
+  'exec-pulso': { label: 'Pulso ciudadano',     eyebrow: 'Vista ejecutiva · las seis preguntas del ciudadano' },
   'exec-tabla': { label: 'Tabla de posiciones', eyebrow: 'Vista ejecutiva · ranking de salud digital' },
   'exec-sala':  { label: 'Sala de mando',       eyebrow: 'Vista ejecutiva · sala de mando multi-agencia' },
   'exec-radar': { label: 'Radar de crisis',     eyebrow: 'Vista ejecutiva · sala situacional' },
@@ -234,8 +237,9 @@ const AGENCIES = (window.ECO_DATA && window.ECO_DATA.AGENCIES_FULL) || [];
 // agencia. Esas pantallas consumen /api/exec-overview (NO /api/eco-data), así
 // que da igual que el slug '__all__' no resuelva en el boot de eco-data.
 const ALL_AGENCIES_KEY = '__all__';
-const EXEC_SCREENS = ['exec-tabla', 'exec-sala', 'exec-radar'];
-const DEFAULT_EXEC_SCREEN = 'exec-sala';
+const EXEC_SCREENS = ['exec-pulso', 'exec-tabla', 'exec-sala', 'exec-radar'];
+// La portada es el Pulso ciudadano (8-dic-2026); Tabla, Sala y Radar siguen detrás.
+const DEFAULT_EXEC_SCREEN = 'exec-pulso';
 function isExecScreen(key) { return EXEC_SCREENS.indexOf(key) !== -1; }
 
 function App() {
@@ -470,6 +474,7 @@ function App() {
     alerts: AlertsScreen,
     settings: SettingsScreen,
     narrative: NarrativeScreen,
+    'exec-pulso': PulsoScreen,
     'exec-tabla': TablaScreen,
     'exec-sala': SalaScreen,
     'exec-radar': RadarScreen,

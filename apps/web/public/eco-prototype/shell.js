@@ -169,6 +169,7 @@ const NAV = getNav();
 // una sola agencia — no tiene sentido mezclar pantallas de una agencia con la
 // vista de gobierno compuesta.
 const EXEC_NAV = [
+  { key: 'exec-pulso', icon: 'Activity', label: 'Pulso ciudadano', group: 'Vista ejecutiva' },
   { key: 'exec-tabla', icon: 'Table', label: 'Tabla de posiciones', group: 'Vista ejecutiva' },
   { key: 'exec-sala', icon: 'Grid', label: 'Sala de mando', group: 'Vista ejecutiva' },
   { key: 'exec-radar', icon: 'Radio', label: 'Radar de crisis', group: 'Vista ejecutiva' },

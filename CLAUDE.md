@@ -543,10 +543,24 @@ barrido programado lo hace.
   una cae a la vista por agencias de antes (`*AgenciasScreen`). Los niveles del
   Radar («Atender», «Vigilar», «En calma»: 25 % y 12 % de negativas, y 30
   negativas para «Atender») son una lectura de pantalla, no los avisos de crisis.
-- **Las categorías viven en código** (`citizen-categories.ts`): un mapa escrito
-  a mano de cada tópico de agencia a una categoría. Al añadir o renombrar un
-  tópico, o al dar de alta una agencia, hay que añadirlo ahí y en la lista de la
-  prueba; si no, cae en «Otros asuntos».
+- **Las categorías ciudadanas son SEIS** (8-dic-2026, decisión de producto):
+  Economía y Bolsillo, Servicios Básicos, Seguridad, Salud y Bienestar,
+  Educación y Futuro, Gobierno e Integridad, cada una con su pregunta. Viven en
+  código (`citizen-categories.ts`): un mapa escrito a mano de cada tópico de
+  agencia a una categoría, con los criterios no obvios en su cabecera (Familia
+  se reparte: PAN a Economía, protección de menores a Seguridad, ACUDEN a
+  Educación, adultos mayores a Salud). Al añadir o renombrar un tópico, o al dar
+  de alta una agencia, hay que añadirlo ahí y en la lista de la prueba. No se
+  añade una séptima sin producto.
+- **La portada del gabinete es el Pulso ciudadano** (`/exec/pulso`,
+  `PulsoScreen`, campo `citizenPulse`, `lib/exec/citizen-pulse.ts`): las seis
+  tarjetas, siempre las seis, con índice de salud, sentimiento, riesgo de crisis
+  y las agencias que las mueven. Misma fórmula que las tejas de agencia
+  (`calculateMetrics`) sobre las menciones de la categoría, en TODAS las fuentes
+  y cualquier ventana; por eso sus conteos no coinciden con los de Tabla, Sala y
+  Radar, que cuentan publicaciones en redes. Su historia se arma de las
+  menciones (no hay snapshots por categoría). Una categoría sin agencias
+  conectadas lo dice; con menos de 20 menciones da conteos y calla los índices.
 - **Temas que vuelven**: `returnsOf` (`lib/narrative/overview.ts`) los calcula
   de las fechas de las menciones (más de 14 días de silencio y 3 o más en una
   semana). El historial de estados (`narrative_status_events`) y el posible
