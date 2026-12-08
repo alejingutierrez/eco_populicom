@@ -123,6 +123,25 @@ describe('lente ciudadano', () => {
     expect(buildCitizenLens({ ...W, prevCovered: true, rows }).totals.social).toBe(1);
   });
 
+  it('series diarias y voces por tema, alineadas con los días de la ventana', () => {
+    const lens = buildCitizenLens({
+      ...W, prevCovered: true,
+      rows: [
+        row({ resourceId: 'a', day: '2026-12-01', sentiment: 'negativo', emotions: ['enojo'] }),
+        row({ resourceId: 'b', day: '2026-12-01', author: 'NotiCel', pageType: 'facebook_public' }),
+        row({ resourceId: 'c', day: '2026-12-07', sentiment: 'negativo', emotions: ['enojo', 'frustración'] }),
+      ],
+    });
+    expect(lens.days).toEqual(['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07']);
+    const c = lens.categories[0];
+    expect(c.daily).toEqual([2, 0, 0, 0, 0, 0, 1]);
+    expect(c.dailyNegative).toEqual([1, 0, 0, 0, 0, 0, 1]);
+    expect(c.voices.persona).toBe(2);
+    expect(c.voices.medio).toBe(1);
+    expect(c.emotions[0]).toEqual({ name: 'enojo', n: 2 });
+    expect(c.daily.reduce((x, y) => x + y, 0)).toBe(c.n);
+  });
+
   it('no devuelve autores', () => {
     const lens = buildCitizenLens({ ...W, prevCovered: true, rows: [row({ author: 'Fulana de Tal' })] });
     expect(JSON.stringify(lens)).not.toContain('Fulana');
