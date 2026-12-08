@@ -26,7 +26,8 @@ import {
   ymdInTimeZone,
   universeFilterSql,
 } from '@eco/shared';
-import { resolveAgencyId, resolveAllowedAgencySlugs, filterAgenciesForCaller } from '@/lib/agency';
+import { resolveAgencyId, resolveAllowedAgencySlugs, filterAgenciesForCaller, execScopeFor } from '@/lib/agency';
+import { requirePageAccess } from '@/lib/auth/require-admin';
 import { log } from '@/lib/log';
 import { consume, clientKey } from '@/lib/rate-limit';
 import { universeOptsForAgencyId, strictUniverseCond } from '@/lib/mentions/universe-config';
@@ -276,11 +277,15 @@ export async function GET(request: NextRequest) {
       archived: isArchivedAgency(a),
     }));
 
-    // Sentinel "TODAS" para la vista ejecutiva multi-agencia — solo staff
-    // (allowedSlugs === null ≡ ve todas las agencias) puede seleccionarla.
-    // El frontend rutea la selección __all__ a /api/exec-overview.
-    if (allowedSlugs === null) {
-      AGENCIES_FULL.unshift({ key: '__all__', name: 'TODAS', long: 'Todas las agencias', archived: false });
+    // Sentinel de la vista de gabinete. Staff (allowedSlugs === null) ve
+    // «TODAS»; quien tiene la agencia ancla y alguna más ve «GABINETE» con las
+    // suyas (execScopeFor). Sin la página «exec» no se ofrece. El frontend
+    // rutea la selección __all__ a /api/exec-overview, que repite el corte.
+    const execScope = execScopeFor(allowedSlugs);
+    if (execScope !== null && (await requirePageAccess('exec')).ok) {
+      AGENCIES_FULL.unshift(execScope === 'all'
+        ? { key: '__all__', name: 'TODAS', long: 'Todas las agencias', archived: false }
+        : { key: '__all__', name: 'GABINETE', long: `Gabinete · ${visibleAgencies.length} agencias`, archived: false });
     }
 
     // ---- TIMELINE: conteos VIVOS + métricas de snapshots ----

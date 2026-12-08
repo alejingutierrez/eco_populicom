@@ -1,6 +1,6 @@
 # Spec · Cuatro pendientes de la reunión (8-dic-2026)
 
-Versión 0.2 · 8-dic-2026 · Con las decisiones del 8-dic (sección 7). Nada de este documento está implementado.
+Versión 0.3 · 8-dic-2026 · Con las decisiones del 8-dic (sección 7). Implementado en la rama, sin desplegar: C1 (gabinete para el cliente). Lo demás sigue pendiente.
 
 Cubre los cuatro pendientes a nombre de Alejandro: alertas y datos, dashboard de gobierno, documento técnico y apoyo técnico. Vale para ECO (este repo) y, donde se indica, para BrandIQ.
 
@@ -89,7 +89,7 @@ Solo ECO. Una vista con dos capas: arriba el gabinete, debajo lo que le preocupa
 
 ### Qué se hace
 
-- **C1. Gabinete para el cliente** (cierra DSH-01):
+- **C1. Gabinete para el cliente** (cierra DSH-01). **Hecho en la rama el 8-dic, sin desplegar:** el acceso sale de `execScopeFor` en `apps/web/src/lib/agency.ts`, la página se llama «exec» (un usuario con lista de páginas restringida la necesita marcada) y la maqueta quedó detrás de sesión.
   - reescritura de `/exec/*` y prueba de recarga;
   - acceso por subconjunto: quien tiene varias agencias ve el gabinete de esas agencias. Hoy «todas» se representa como lista nula y tres rutas dependen de eso, así que el cambio va con pruebas de acceso cruzado;
   - el permiso de página se valida también en el servidor;
@@ -244,5 +244,5 @@ Abiertas:
 
 ## 9. Al cerrar cada paquete
 
-1. Crear en Asana las tareas que hoy no existen (alertas por cuenta, 30 contra 90, lente ciudadano, temas que vuelven) y actualizar «RACI Chart», «Update Notion doc» y DSH-01.
+1. Actualizar en Asana «Update Notion doc», DSH-01 y las cuatro tareas creadas el 8-dic (alertas por cuenta, 30 contra 90, lente ciudadano, temas que vuelven). El RACI propuesto ya está en «RACI Chart».
 2. Llevar el mismo estado a `Backlog Echo.xlsx`.

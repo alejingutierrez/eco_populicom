@@ -19,7 +19,8 @@ import type {
   MetricDisplay,
   DeltaDisplay,
 } from '@eco/shared';
-import { resolveAllowedAgencySlugs, listActiveAgencies, filterAgenciesForCaller } from '@/lib/agency';
+import { resolveExecScope, listActiveAgencies, filterAgenciesForCaller } from '@/lib/agency';
+import { requirePageAccess } from '@/lib/auth/require-admin';
 import { log } from '@/lib/log';
 import { consume, clientKey } from '@/lib/rate-limit';
 import { universeOptsForSlug } from '@/lib/mentions/universe-config';
@@ -29,9 +30,10 @@ export const dynamic = 'force-dynamic';
 const TZ = 'America/Puerto_Rico';
 
 /**
- * Vista ejecutiva multi-agencia (Tabla / Sala / Radar). Solo staff — usuarios
- * con acceso a TODAS las agencias (resolveAllowedAgencySlugs() === null) — pueden
- * llamarla; cualquier otro recibe 403. Enumera todas las agencias activas,
+ * Vista ejecutiva multi-agencia (Tabla / Sala / Radar). La llama el staff (ve
+ * todas las agencias) y, desde dic-2026, quien tiene asignada la agencia de la
+ * Gobernadora junto con otras: ve el gabinete solo de las suyas (execScopeFor).
+ * Cualquier otro recibe 403. Enumera las agencias activas del alcance,
  * recalcula las métricas compuestas sobre la misma ventana cerrada que
  * /api/overview (7 días cerrados en TZ PR por defecto, o period/custom), y
  * arma un composite gobierno reach-weighted.
@@ -222,9 +224,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     );
   }
 
-  // Gate: solo staff (ve TODAS las agencias). null === todas.
-  const allowed = await resolveAllowedAgencySlugs();
-  if (allowed !== null) {
+  // Gate 1: la página «exec» (usuario activo; `allowed_pages` vacía = todas).
+  const gate = await requirePageAccess('exec');
+  if (!gate.ok) return gate.response;
+  // Gate 2: alcance. Staff ve todas; quien tiene la agencia ancla y alguna más
+  // ve el gabinete de SUS agencias; el resto, 403 (ver execScopeFor).
+  const scope = await resolveExecScope();
+  if (scope === null) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -250,7 +256,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     // id/slug; el nombre lo resolvemos en un query aparte para no cambiar su
     // firma (la reusa resolveAllowedAgencySlugs).
     // «Ve todas» no incluye las agencias restringidas a un correo concreto.
-    const active = await filterAgenciesForCaller(await listActiveAgencies());
+    const active = (await filterAgenciesForCaller(await listActiveAgencies()))
+      .filter((a) => scope === 'all' || scope.includes(a.slug));
     if (active.length === 0) {
       return NextResponse.json({ error: 'No active agencies' }, { status: 404 });
     }

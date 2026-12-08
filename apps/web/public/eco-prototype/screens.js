@@ -5931,6 +5931,9 @@ const PAGE_OPTIONS = [
   { k: 'geography', l: 'Geografía' },
   { k: 'alerts', l: 'Alertas' },
   { k: 'settings', l: 'Configuración' },
+  // No está en getNav(): aparece al elegir «Gabinete» / «Todas» en el selector
+  // de agencias. El servidor la exige en /api/exec-overview.
+  { k: 'exec', l: 'Vista de gabinete' },
 ];
 
 function UsersAdmin() {
@@ -8560,7 +8563,7 @@ function ExecStateWrap({ loading, error, data, empty, children }) {
         </div>
         <div style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>
           {forbidden
-            ? 'La vista ejecutiva multi-agencia solo está disponible para usuarios con acceso a todas las agencias.'
+            ? 'La vista de gabinete está disponible para quien tiene asignada la agencia de la Gobernadora junto con otras agencias.'
             : `No se pudo cargar la vista ejecutiva: ${error.message || error}`}
         </div>
       </div>

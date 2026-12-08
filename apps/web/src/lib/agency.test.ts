@@ -21,6 +21,8 @@ import {
   agencyVisibleTo,
   filterAgenciesForCaller,
   callerCanAccessAgencySlug,
+  execScopeFor,
+  resolveExecScope,
 } from './agency';
 
 jest.mock('next/headers', () => ({ headers: jest.fn() }));
@@ -286,5 +288,56 @@ describe('callerCanAccessAgencySlug — rutas que reciben la agencia del cliente
     session({ sub: 'sub-8', email: 'otro@populicom.com', slug: 'ddecpr' });
     expect(await callerCanAccessAgencySlug('aaa')).toBe(true);
     expect(await callerCanAccessAgencySlug('medalla')).toBe(false);
+  });
+});
+
+describe('vista de gabinete — alcance (execScopeFor / resolveExecScope)', () => {
+  const GOB = 'id-gobernadora';
+  beforeEach(() => {
+    mockAgenciesRows.push({ id: GOB, slug: 'gobernadora', isActive: true, name: 'Gobernadora' });
+  });
+
+  test('ve todas (null) → all', () => {
+    expect(execScopeFor(null)).toBe('all');
+  });
+  test('gobernadora + otra → esa lista, y nada más', () => {
+    expect(execScopeFor(['gobernadora', 'ddecpr'])).toEqual(['gobernadora', 'ddecpr']);
+  });
+  test('solo gobernadora → sin gabinete', () => {
+    expect(execScopeFor(['gobernadora'])).toBeNull();
+  });
+  test('varias agencias sin gobernadora → sin gabinete', () => {
+    expect(execScopeFor(['aaa', 'ddecpr'])).toBeNull();
+  });
+  test('lista vacía (suspendido) → sin gabinete', () => {
+    expect(execScopeFor([])).toBeNull();
+  });
+
+  test('sin sesión no hay gabinete, aunque resolveAllowedAgencySlugs dé null', async () => {
+    noSession();
+    expect(await resolveAllowedAgencySlugs()).toBeNull();
+    expect(await resolveExecScope()).toBeNull();
+  });
+  test('staff con all_agencies → all', async () => {
+    mockUsersRows = [{ id: 'u1', cognitoSub: 'sub-1', email: 'a@populicom.com', allAgencies: true, agencyId: DDEC }];
+    session({ sub: 'sub-1', email: 'a@populicom.com', slug: 'ddecpr' });
+    expect(await resolveExecScope()).toBe('all');
+  });
+  test('cliente con gobernadora + ddecpr ve solo esas dos', async () => {
+    mockUsersRows = [{ id: 'u5', cognitoSub: 'sub-5', email: 'cliente@fortaleza.pr.gov', allAgencies: false, agencyId: GOB }];
+    mockUserAgenciesRows = [{ userId: 'u5', agencyId: DDEC }];
+    session({ sub: 'sub-5', email: 'cliente@fortaleza.pr.gov', slug: 'gobernadora' });
+    const scope = await resolveExecScope();
+    expect(Array.isArray(scope) && [...scope].sort()).toEqual(['ddecpr', 'gobernadora']);
+  });
+  test('cliente de una sola agencia (ddecpr) no entra', async () => {
+    mockUsersRows = [{ id: 'u6', cognitoSub: 'sub-6', email: 'cliente@ddec.pr.gov', allAgencies: false, agencyId: DDEC }];
+    session({ sub: 'sub-6', email: 'cliente@ddec.pr.gov', slug: 'ddecpr' });
+    expect(await resolveExecScope()).toBeNull();
+  });
+  test('usuario suspendido no entra', async () => {
+    mockUsersRows = [{ id: 'u7', cognitoSub: 'sub-7', email: 'x@fortaleza.pr.gov', allAgencies: true, agencyId: GOB, isActive: false }];
+    session({ sub: 'sub-7', email: 'x@fortaleza.pr.gov', slug: 'gobernadora' });
+    expect(await resolveExecScope()).toBeNull();
   });
 });

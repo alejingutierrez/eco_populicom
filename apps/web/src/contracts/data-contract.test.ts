@@ -417,6 +417,30 @@ describe('tripwire — toda ruta /api/* está en el matcher del middleware (o es
     }
   });
 
+  test('toda ruta de pantalla del SPA tiene su reescritura (recargar no da 404)', () => {
+    // Pasó con /exec/tabla, /exec/sala y /exec/radar: estaban en el mapa de
+    // rutas del SPA y en el middleware, pero no en next.config.ts, así que
+    // recargar o abrir un enlace directo daba 404.
+    const app = read('apps/web/public/eco-prototype/app.js');
+    const cfg = read('apps/web/next.config.ts');
+    const sources = [...cfg.matchAll(/source: '([^']+)'/g)].map((m) => m[1]);
+    const covered = (p: string) => sources.some((s) =>
+      s === p || (s.endsWith('/:path*') && p.startsWith(s.slice(0, -'/:path*'.length) + '/')));
+    const spaPaths = [...app.matchAll(/^\s*'(\/[a-z][a-z/-]*)':\s*'[a-z-]+',/gm)].map((m) => m[1]);
+    expect(spaPaths).toEqual(expect.arrayContaining(['/overview', '/exec/sala']));
+    expect({ sinReescritura: spaPaths.filter((p) => !covered(p)) }).toEqual({ sinReescritura: [] });
+  });
+
+  test('la vista de gabinete corta por página y por alcance en el servidor', () => {
+    const route = read('apps/web/src/app/api/exec-overview/route.ts');
+    expect(route).toContain("requirePageAccess('exec')");
+    expect(route).toContain('resolveExecScope()');
+    // La maqueta estática no se sirve sin sesión.
+    const mw = read('apps/web/src/middleware.ts');
+    expect(mw).toContain('exec-mockups');
+    expect(mw).toContain("'/exec-mockups/:path*'");
+  });
+
   test('los endpoints sin segmentos hijos también se listan en su forma desnuda', () => {
     // `/api/foo/:path*` no cubre `/api/foo` de forma fiable; los endpoints que
     // se consumen en su raíz necesitan AMBAS entradas.
