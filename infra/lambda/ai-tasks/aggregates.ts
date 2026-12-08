@@ -7,9 +7,20 @@
  * Las funciones aquí toman un pg.Client y devuelven exactamente lo que
  * `buildSentimentInsightsPrompt` y `buildDailySummaryPrompt` esperan.
  */
-import { buildSentimentReport } from '@eco/shared';
-import type { PgClientLike, SentimentReport, SentimentTotals } from '@eco/shared';
+import { buildSentimentReport, loadAgencyCoverage, prevWindowBaseline, prWindowRangeSql, universeFilterSql } from '@eco/shared';
+import type { PgClientLike, SentimentReport, SentimentTotals, UniverseOptions } from '@eco/shared';
 import type { MentionSample, WeeklyAggregates } from '@eco/shared';
+import { pickSpread, sampleSlices } from './sample-spread';
+
+// UNIVERSO Y DÍA DE PUERTO RICO (auditoría 30 contra 90 días, 8-dic-2026).
+// Las consultas de este archivo filtraban `published_at >= $2::date AND <
+// $3::date + 1 day` (corte en UTC, 4 horas corrido) y solo `is_duplicate =
+// false`: contaban también la pertinencia baja. El modelo leía fuentes,
+// autores, municipios y emociones de otro universo que el total del mismo
+// prompt: DF +297 menciones a 30 días (19.8 %) y +1,179 a 90 (16.3 %; «Online
+// News» 3,046 en el prompt contra 2,317 en el tablero), DDECPR +77 % / +53 %,
+// Gobernadora +36 %. Ahora todas usan `universeFilterSql` (el universo de los
+// totales; `opts` vacío = el histórico) y `prWindowRangeSql` (días de PR).
 
 /**
  * `WeeklyAggregates` + los totales REALES del periodo previo (el motor de
@@ -42,9 +53,11 @@ export async function buildPeriodAggregates(
   endDate: string,
   prevStartDate: string,
   prevEndDate: string,
+  /** Universo de la agencia; vacío = el histórico, el de los totales de siempre. */
+  opts?: UniverseOptions,
 ): Promise<PeriodAggregates> {
   const sentimentReport: SentimentReport = await buildSentimentReport(
-    client as PgClientLike, agency.id, startDate, endDate, prevStartDate, prevEndDate,
+    client as PgClientLike, agency.id, startDate, endDate, prevStartDate, prevEndDate, opts,
   );
 
   const byTopic = sentimentReport.topicsTable
@@ -67,9 +80,8 @@ export async function buildPeriodAggregates(
        JOIN mention_municipalities mm ON mm.mention_id = m.id
        JOIN municipalities mu ON mu.id = mm.municipality_id
       WHERE m.agency_id = $1
-        AND m.is_duplicate = false
-        AND m.published_at >= ($2::date)
-        AND m.published_at <  (($3::date) + INTERVAL '1 day')
+        ${universeFilterSql(opts, 'm.')}
+        ${prWindowRangeSql('m.')}
       GROUP BY mu.id, mu.name
       ORDER BY negative DESC, total DESC
       LIMIT 10`,
@@ -85,19 +97,17 @@ export async function buildPeriodAggregates(
             (SELECT COALESCE(m2.nlp_sentiment, m2.bw_sentiment)
                FROM mentions m2
               WHERE m2.agency_id = $1 AND m2.author = m.author
-                AND m2.is_duplicate = false
-                AND m2.published_at >= ($2::date)
-                AND m2.published_at <  (($3::date) + INTERVAL '1 day')
+                ${universeFilterSql(opts, 'm2.')}
+                ${prWindowRangeSql('m2.')}
               GROUP BY 1
               ORDER BY COUNT(*) DESC
               LIMIT 1) AS dominant_sentiment
        FROM mentions m
-      WHERE agency_id = $1
-        AND is_duplicate = false
-        AND author IS NOT NULL AND author <> ''
-        AND published_at >= ($2::date)
-        AND published_at <  (($3::date) + INTERVAL '1 day')
-      GROUP BY author
+      WHERE m.agency_id = $1
+        ${universeFilterSql(opts, 'm.')}
+        AND m.author IS NOT NULL AND m.author <> ''
+        ${prWindowRangeSql('m.')}
+      GROUP BY m.author
       ORDER BY mentions DESC
       LIMIT 8`,
     [agency.id, startDate, endDate],
@@ -113,9 +123,8 @@ export async function buildPeriodAggregates(
     `SELECT COALESCE(content_source_name, domain) AS source, COUNT(*)::int AS mentions
        FROM mentions
       WHERE agency_id = $1
-        AND is_duplicate = false
-        AND published_at >= ($2::date)
-        AND published_at <  (($3::date) + INTERVAL '1 day')
+        ${universeFilterSql(opts)}
+        ${prWindowRangeSql()}
         AND COALESCE(content_source_name, domain) IS NOT NULL
       GROUP BY source
       ORDER BY mentions DESC
@@ -129,9 +138,8 @@ export async function buildPeriodAggregates(
     `SELECT emo::text AS emotion, COUNT(*)::int AS cnt
        FROM mentions m, jsonb_array_elements_text(COALESCE(m.nlp_emotions, '[]'::jsonb)) AS emo
       WHERE m.agency_id = $1
-        AND m.is_duplicate = false
-        AND m.published_at >= ($2::date)
-        AND m.published_at <  (($3::date) + INTERVAL '1 day')
+        ${universeFilterSql(opts, 'm.')}
+        ${prWindowRangeSql('m.')}
       GROUP BY emo
       ORDER BY cnt DESC
       LIMIT 6`,
@@ -165,6 +173,16 @@ export async function buildPeriodAggregates(
   };
 }
 
+/** Muestras por sentimiento que lee el modelo. */
+export const SAMPLES_PER_SENTIMENT = 20;
+
+/**
+ * Las menciones de más interacción de la ventana, por sentimiento. Universo
+ * estricto (alta/media, sin duplicados) y días de Puerto Rico. Cuando la
+ * ventana pasa de 31 días se reparten en tercios (sample-spread.ts): a 90 días
+ * las 20 de DF caían todas entre el 22-sep y el 20-oct y ninguna en el último
+ * mes (8-dic-2026).
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function loadSamples(
   client: any,
@@ -176,34 +194,47 @@ export async function loadSamples(
   const map: Record<string, 'negativo' | 'neutral' | 'positivo'> = {
     negative: 'negativo', neutral: 'neutral', positive: 'positivo',
   };
+  const slices = sampleSlices(startDate, endDate, SAMPLES_PER_SENTIMENT);
   for (const key of Object.keys(result) as Array<keyof typeof result>) {
-    const r = await client.query(
-      `SELECT m.id, m.published_at, m.title, m.snippet, m.author, m.content_source_name, m.url,
-              m.page_type, m.engagement_score, m.nlp_pertinence, m.nlp_emotions,
-              COALESCE(m.nlp_sentiment, m.bw_sentiment) AS sentiment,
-              t.name AS topic, s.name AS subtopic, mu.name AS municipality
-         FROM mentions m
-         LEFT JOIN LATERAL (
-           SELECT topic_id, subtopic_id FROM mention_topics WHERE mention_id = m.id ORDER BY confidence DESC NULLS LAST LIMIT 1
-         ) mt ON true
-         LEFT JOIN topics t ON t.id = mt.topic_id
-         LEFT JOIN subtopics s ON s.id = mt.subtopic_id
-         LEFT JOIN LATERAL (
-           SELECT municipality_id FROM mention_municipalities WHERE mention_id = m.id LIMIT 1
-         ) mm ON true
-         LEFT JOIN municipalities mu ON mu.id = mm.municipality_id
-        WHERE m.agency_id = $1
-          AND m.is_duplicate = false
-          AND m.published_at >= ($2::date)
-          AND m.published_at <  (($3::date) + INTERVAL '1 day')
-          AND COALESCE(m.nlp_sentiment, m.bw_sentiment) = $4
-          AND m.nlp_pertinence IN ('alta','media')
-        ORDER BY COALESCE(m.engagement_score, 0) DESC, m.published_at DESC
-        LIMIT 20`,
-      [agencyId, startDate, endDate, map[key]],
+    // Cada tramo pide la cuota ENTERA: si otro tramo no llena la suya, sus
+    // sobrantes completan la muestra (pickSpread).
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const perSlice: any[][] = [];
+    for (const slice of slices) {
+      const r = await client.query(
+        `SELECT m.id, m.published_at, m.title, m.snippet, m.author, m.content_source_name, m.url,
+                m.page_type, m.engagement_score, m.nlp_pertinence, m.nlp_emotions,
+                COALESCE(m.nlp_sentiment, m.bw_sentiment) AS sentiment,
+                t.name AS topic, s.name AS subtopic, mu.name AS municipality
+           FROM mentions m
+           LEFT JOIN LATERAL (
+             SELECT topic_id, subtopic_id FROM mention_topics WHERE mention_id = m.id ORDER BY confidence DESC NULLS LAST LIMIT 1
+           ) mt ON true
+           LEFT JOIN topics t ON t.id = mt.topic_id
+           LEFT JOIN subtopics s ON s.id = mt.subtopic_id
+           LEFT JOIN LATERAL (
+             SELECT municipality_id FROM mention_municipalities WHERE mention_id = m.id LIMIT 1
+           ) mm ON true
+           LEFT JOIN municipalities mu ON mu.id = mm.municipality_id
+          WHERE m.agency_id = $1
+            ${universeFilterSql({ strictUniverse: true }, 'm.')}
+            ${prWindowRangeSql('m.')}
+            AND COALESCE(m.nlp_sentiment, m.bw_sentiment) = $4
+          ORDER BY COALESCE(m.engagement_score, 0) DESC, m.published_at DESC
+          LIMIT ${SAMPLES_PER_SENTIMENT}`,
+        [agencyId, slice.startYmd, slice.endYmd, map[key]],
+      );
+      perSlice.push(r.rows);
+    }
+    const rows = pickSpread(
+      perSlice, slices.map((sl) => sl.quota), SAMPLES_PER_SENTIMENT,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (row: any) => Number(row.engagement_score ?? 0),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (row: any) => new Date(row.published_at).getTime(),
     );
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    result[key] = r.rows.map((row: any) => ({
+    result[key] = rows.map((row: any) => ({
       id: row.id,
       createdAt: (row.published_at as Date).toISOString(),
       text: `${row.title ? row.title + ' — ' : ''}${row.snippet ?? ''}`.trim(),
@@ -234,13 +265,16 @@ export async function loadMetricInsightContext(
   agency: { id: string; slug: string; name: string },
   startDate: string,
   endDate: string,
+  /** Universo de la agencia; vacío = el histórico. */
+  opts?: UniverseOptions,
 ): Promise<{
   snapshot: Record<string, number | null>;
   topTopics: Array<{ topic: string; total: number; negative: number; positive: number }>;
   topAuthors: Array<{ author: string; mentions: number }>;
   topMunicipalities: Array<{ municipality: string; total: number; negative: number }>;
   totalMentions: number;
-  totalMentionsDelta: number;
+  /** Porcentaje contra el periodo anterior; null sin base (anterior en cero o fuera de la cobertura). */
+  totalMentionsDelta: number | null;
 }> {
   // Snapshot más reciente dentro de la ventana.
   const snapRes = await client.query(
@@ -270,9 +304,8 @@ export async function loadMetricInsightContext(
                      ORDER BY confidence DESC NULLS LAST, topic_id ASC LIMIT 1) AS topic_id
              FROM mentions m
             WHERE m.agency_id = $1
-              AND m.is_duplicate = false
-              AND m.published_at >= ($2::date)
-              AND m.published_at <  (($3::date) + INTERVAL '1 day')
+              ${universeFilterSql(opts, 'm.')}
+              ${prWindowRangeSql('m.')}
          ) pt
          JOIN topics t ON t.id = pt.topic_id
         GROUP BY t.name
@@ -291,10 +324,9 @@ export async function loadMetricInsightContext(
     `SELECT author, COUNT(*)::int AS mentions
        FROM mentions
       WHERE agency_id = $1
-        AND is_duplicate = false
+        ${universeFilterSql(opts)}
         AND author IS NOT NULL AND author <> ''
-        AND published_at >= ($2::date)
-        AND published_at <  (($3::date) + INTERVAL '1 day')
+        ${prWindowRangeSql()}
       GROUP BY author
       ORDER BY mentions DESC
       LIMIT 3`,
@@ -311,9 +343,8 @@ export async function loadMetricInsightContext(
        JOIN mention_municipalities mm ON mm.mention_id = m.id
        JOIN municipalities mu ON mu.id = mm.municipality_id
       WHERE m.agency_id = $1
-        AND m.is_duplicate = false
-        AND m.published_at >= ($2::date)
-        AND m.published_at <  (($3::date) + INTERVAL '1 day')
+        ${universeFilterSql(opts, 'm.')}
+        ${prWindowRangeSql('m.')}
       GROUP BY mu.id, mu.name
       ORDER BY negative DESC, total DESC
       LIMIT 5`,
@@ -330,9 +361,8 @@ export async function loadMetricInsightContext(
     `SELECT COUNT(*)::int AS total
        FROM mentions
       WHERE agency_id = $1
-        AND is_duplicate = false
-        AND published_at >= ($2::date)
-        AND published_at <  (($3::date) + INTERVAL '1 day')`,
+        ${universeFilterSql(opts)}
+        ${prWindowRangeSql()}`,
     [agency.id, startDate, endDate],
   );
   const totalMentions = Number(totalRes.rows[0]?.total ?? 0);
@@ -343,13 +373,16 @@ export async function loadMetricInsightContext(
     `SELECT COUNT(*)::int AS total
        FROM mentions
       WHERE agency_id = $1
-        AND is_duplicate = false
-        AND published_at >= ($2::date)
-        AND published_at <  (($3::date) + INTERVAL '1 day')`,
+        ${universeFilterSql(opts)}
+        ${prWindowRangeSql()}`,
     [agency.id, fmt(prevStart), fmt(prevEnd)],
   );
   const prevTotal = Number(prevRes.rows[0]?.total ?? 0);
-  const totalMentionsDelta = prevTotal > 0 ? ((totalMentions - prevTotal) / prevTotal) * 100 : (totalMentions > 0 ? 100 : 0);
+  // Guarda de periodo anterior (@eco/shared/coverage): sin base entera no hay
+  // porcentaje. DF a 90 días comparaba contra 57 de 90 días (+349 %). Un
+  // anterior en cero tampoco es «+100 %».
+  const prevBase = prevWindowBaseline(await loadAgencyCoverage(client as PgClientLike, agency.id), fmt(prevStart), fmt(prevEnd));
+  const totalMentionsDelta = prevBase.volume && prevTotal > 0 ? ((totalMentions - prevTotal) / prevTotal) * 100 : null;
 
   return {
     snapshot: Object.fromEntries(

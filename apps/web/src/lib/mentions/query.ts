@@ -15,7 +15,7 @@ import {
   mentionTopics,
   mentionMunicipalities,
 } from '@eco/database';
-import { sourceKey, sourceMatchTerms, PERIOD_DAYS, pertinentUniverseSql, universeFilterSql, type UniverseOptions } from '@eco/shared';
+import { sourceKey, sourceMatchTerms, resolveWindow, pertinentUniverseSql, universeFilterSql, type UniverseOptions } from '@eco/shared';
 import { log } from '@/lib/log';
 import { classifyVoice } from '@/lib/scorecard/voices';
 import { universeOptsForAgencyId, universeLabel } from './universe-config';
@@ -107,6 +107,15 @@ function parseCustomRange(
   untilExclusiveUtc.setUTCDate(untilExclusiveUtc.getUTCDate() + 1);
   if (Number.isNaN(sinceUtc.getTime()) || Number.isNaN(untilExclusiveUtc.getTime())) return null;
   return { from: fromParam, to: toParam, sinceUtc, untilExclusiveUtc };
+}
+
+/**
+ * Ventana de un preset (`7D`, `3M`…) como bordes UTC, con `resolveWindow` de
+ * @eco/shared: la misma que /api/eco-data, /api/overview y los drill-downs.
+ */
+export function presetRange(periodKey: string, now: Date = new Date()): NonNullable<ReturnType<typeof parseCustomRange>> {
+  const w = resolveWindow({ period: periodKey, now }) ?? resolveWindow({ period: '1M', now })!;
+  return parseCustomRange(w.startYmd, w.endYmd)!;
 }
 
 function pillFromSentiment(s: string | null): 'positivo' | 'neutral' | 'negativo' {
@@ -270,15 +279,16 @@ export async function queryMentions(
   const uopts = await universeOptsForAgencyId(agencyId);
   const periodKey = searchParams.get('period') ?? '1M';
   const customRange = parseCustomRange(searchParams.get('from'), searchParams.get('to'));
-  const days = PERIOD_DAYS[periodKey] ?? 30;
   const limit = Math.min(100, Number(searchParams.get('limit') ?? '20'));
   const offset = Math.max(0, Number(searchParams.get('offset') ?? '0'));
 
-  const since = customRange ? customRange.sinceUtc : (() => {
-    const d = new Date();
-    d.setDate(d.getDate() - days);
-    return d;
-  })();
+  // Sin from/to, la ventana del preset es la MISMA del resto del producto
+  // (`resolveWindow`: N días de Puerto Rico que terminan hoy; '1D' = ayer).
+  // Antes era móvil —ahora − N×24 h, sin medianoche— y la lista traía de más
+  // respecto del total del tablero: +1 a +43 menciones según la agencia y el
+  // periodo (8-dic-2026; Gobernadora a 90 días, +43). Una clave desconocida
+  // sigue cayendo a 30 días, como antes.
+  const range = customRange ?? presetRange(periodKey);
 
   // similar_to: rama dedicada — devuelve coseno-vecinos de la mención fuente
   // dentro de la misma agencia, ignorando filtros de contenido. Si la mención
@@ -308,10 +318,8 @@ export async function queryMentions(
     conditions.push(gte(mentions.publishedAt, new Date(day + 'T00:00:00-04:00')));
     conditions.push(lte(mentions.publishedAt, new Date(day + 'T23:59:59.999-04:00')));
   } else {
-    conditions.push(gte(mentions.publishedAt, since));
-    if (customRange) {
-      conditions.push(lt(mentions.publishedAt, customRange.untilExclusiveUtc));
-    }
+    conditions.push(gte(mentions.publishedAt, range.sinceUtc));
+    conditions.push(lt(mentions.publishedAt, range.untilExclusiveUtc));
   }
 
   // Sentimiento EFECTIVO: COALESCE(nlp, bw) + bilingüe (nlp en español,

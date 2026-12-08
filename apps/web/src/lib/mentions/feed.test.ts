@@ -5,7 +5,8 @@
  */
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '@eco/database';
-import { queryMentions, mentionExtras, clearAdverseCache } from './query';
+import { queryMentions, mentionExtras, clearAdverseCache, presetRange } from './query';
+import { resolveWindow } from '@eco/shared';
 import { clearUniverseSlugCache } from './universe-config';
 
 jest.mock('@/lib/log', () => ({ log: { info: () => undefined, warn: () => undefined, error: () => undefined } }));
@@ -146,5 +147,35 @@ describe('mentionExtras — tipo, hecho adverso y padre por mención', () => {
       { ...base, id: 'k', url: 'https://www.facebook.com/555#channels_comment_9', bwGuid: '555_9', pubType: 'FACEBOOK' },
     ]);
     expect(out.get('k')).toMatchObject({ mentionKind: 'comment', parent: null, parentUnknown: true, parentAgeDays: null, lateReaction: false });
+  });
+});
+
+// Una sola ventana (auditoría 30 contra 90 días, 8-dic-2026): la lista contaba
+// «ahora − N×24 h» y traía de +1 a +43 menciones más que el total del tablero.
+describe('ventana de la lista = la del resto del producto', () => {
+  const now = new Date('2026-12-08T17:33:00Z'); // 1:33 p.m. en Puerto Rico
+
+  test('period=3M da los bordes de resolveWindow (días de Puerto Rico, no 90×24 h)', () => {
+    const w = resolveWindow({ period: '3M', now })!;
+    const r = presetRange('3M', now);
+    expect([w.startYmd, w.endYmd]).toEqual(['2026-09-10', '2026-12-08']);
+    expect(r.sinceUtc.toISOString()).toBe('2026-09-10T04:00:00.000Z');
+    expect(r.untilExclusiveUtc.toISOString()).toBe('2026-12-09T04:00:00.000Z');
+  });
+
+  test("'1D' es ayer cerrado y una clave desconocida cae a 30 días", () => {
+    const d1 = presetRange('1D', now);
+    expect([d1.sinceUtc.toISOString(), d1.untilExclusiveUtc.toISOString()]).toEqual(['2026-12-07T04:00:00.000Z', '2026-12-08T04:00:00.000Z']);
+    expect(presetRange('raro', now)).toEqual(presetRange('1M', now));
+  });
+
+  test('el SQL del feed lleva los dos bordes también con preset', async () => {
+    const { captured } = await feed('period=7D');
+    const count = captured.find((c) => /^select COUNT\(\*\) from "mentions"/.test(c.sql))!;
+    expect(count.sql).toContain('"published_at" >= $3 and "mentions"."published_at" < $4');
+    const [since, until] = [new Date(count.params[2] as string), new Date(count.params[3] as string)];
+    // Medianoche de Puerto Rico (04:00Z) en los dos bordes y 7 días exactos.
+    expect(since.toISOString().slice(11)).toBe('04:00:00.000Z');
+    expect((until.getTime() - since.getTime()) / 86400000).toBe(7);
   });
 });

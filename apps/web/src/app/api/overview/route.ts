@@ -11,6 +11,8 @@ import {
   formatMetric,
   formatDelta,
   MIN_WINDOW_MENTIONS,
+  loadAgencyCoverage,
+  prevWindowBaseline,
 } from '@eco/shared';
 import type { PgClientLike, SentimentReport, MetricDisplay, DeltaDisplay, HourlyPoint, DailyPoint } from '@eco/shared';
 import { resolveAgencyId } from '@/lib/agency';
@@ -47,7 +49,10 @@ interface OverviewResponse {
   prevPeriodStart: string;
   prevPeriodEnd: string;
   totals: SentimentReport['totals'];
-  deltaVsPrev: SentimentReport['deltaVsPrev'];
+  /** null en cada sentimiento cuando el periodo anterior no está entero dentro de la cobertura. */
+  deltaVsPrev: { negative: number | null; neutral: number | null; positive: number | null };
+  /** Si el periodo anterior sirve de base (días cubiertos de los del periodo). */
+  prevBaseline: { days: number; coveredDays: number; volume: boolean; sentiment: boolean };
   dailySeries: SentimentReport['dailySeries'];
   /**
    * Serie diaria de la ventana previa, mismo universo que dailySeries. null
@@ -62,7 +67,14 @@ interface OverviewResponse {
    */
   crisis: {
     window: number | null;
+    /** null también cuando el periodo anterior no sirve de base (prevBaseline.sentiment). */
     prevWindow: number | null;
+    /**
+     * Contra qué se mide el riesgo de la ventana: el % de negativas usual de la
+     * agencia, de qué días sale y si es la base corta (hasta 30 días previos) o
+     * la larga (hasta 90, V5.3). null si no hay riesgo o no hay historia.
+     */
+    baseline: { negSharePct: number; kind: 'corta' | 'larga'; fromYmd: string; toYmd: string; days: number } | null;
     daily: Array<{ date: string; score: number | null }>;
     peak: { date: string; score: number } | null;
     last: { date: string; score: number } | null;
@@ -95,7 +107,8 @@ interface OverviewResponse {
     engagementRate: number | null;
     totalMentions: number;
     totalReach: number;
-    totalMentionsDelta: number;
+    /** null sin base de comparación (anterior en cero o fuera de la cobertura). */
+    totalMentionsDelta: number | null;
     /** Formato legible (palabra + número de apoyo). Single source: @eco/shared/format. */
     display: {
       nss: MetricDisplay;
@@ -177,6 +190,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       ),
       pool.query<{ slug: string; name: string }>(`SELECT slug, name FROM agencies WHERE id = $1 LIMIT 1`, [agencyId]),
     ]);
+    // Guarda de periodo anterior: si no está entero dentro de la cobertura, los
+    // cambios salen «sin base». DF a 90 días (8-dic-2026): anterior 12-jun →
+    // 9-sep con 57 de 90 días cubiertos pintaba +349 % de volumen y +75 puntos
+    // de riesgo. La cobertura ya la cargó loadMetricsForWindow (caché de 5 min):
+    // pedirla después del Promise.all no cuesta otra consulta.
+    const prevBase = prevWindowBaseline(await loadAgencyCoverage(pool, agencyId), prevStartYmd, prevEndYmd);
     // El snapshot diario no aplica el mínimo de menciones que sí exige la
     // ventana: AAA pintaba «0% Normal» en días con 2–3 menciones (QA
     // 23-oct-2026). Un día bajo MIN_WINDOW_MENTIONS (en el universo de la
@@ -204,14 +223,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     // completo) y el payload traía DOS totales distintos (auditoría 2026-08,
     // P0-16). Las métricas compuestas (NSS/crisis/BHI) salen de
     // loadMetricsForWindow, que desde V5 (oct-2026) usa ese mismo universo.
-    const totalMentionsDelta = report.prevTotals.total > 0
+    // Sin base (anterior en cero o fuera de la cobertura) va null: antes un
+    // anterior en cero pintaba «+100 %».
+    const totalMentionsDelta = prevBase.volume && report.prevTotals.total > 0
       ? Number((((report.totals.total - report.prevTotals.total) / report.prevTotals.total) * 100).toFixed(1))
-      : (report.totals.total > 0 ? 100 : 0);
+      : null;
+    const crisisBase = winCur.crisisRiskScore != null ? winCur.crisisBaseline : null;
 
     const composition = await loadComposition(
       pool, agencyId, { startYmd, endYmd, prevStartYmd, prevEndYmd }, uopts,
       { cur: report.totals, prev: report.prevTotals },
       ag ? { slug: ag.slug, name: ag.name } : undefined,
+      prevBase,
     );
 
     const response: OverviewResponse = {
@@ -222,12 +245,22 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       prevPeriodStart: prevStartYmd,
       prevPeriodEnd: prevEndYmd,
       totals: report.totals,
-      deltaVsPrev: report.deltaVsPrev,
+      deltaVsPrev: prevBase.volume ? report.deltaVsPrev : { negative: null, neutral: null, positive: null },
+      prevBaseline: prevBase,
       dailySeries: report.dailySeries,
       prevDailySeries,
       crisis: {
         window: winCur.crisisRiskScore,
-        prevWindow: winPrev.crisisRiskScore,
+        prevWindow: prevBase.sentiment ? winPrev.crisisRiskScore : null,
+        baseline: crisisBase
+          ? {
+              negSharePct: Number((crisisBase.negShare * 100).toFixed(1)),
+              kind: crisisBase.kind,
+              fromYmd: crisisBase.fromYmd,
+              toYmd: crisisBase.toYmd,
+              days: crisisBase.days,
+            }
+          : null,
         daily,
         peak,
         // «Cierre» solo si el último día tiene riesgo (no se corre a otro día).
@@ -252,7 +285,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
           crisis: formatMetric('crisis', winCur.crisisRiskScore),
           brandHealth: formatMetric('bhi', winCur.brandHealthIndex),
         },
-        totalMentionsDeltaDisplay: formatDelta(report.totals.total, report.prevTotals.total, { kind: 'percent', decimals: 0 }),
+        totalMentionsDeltaDisplay: formatDelta(report.totals.total, prevBase.volume ? report.prevTotals.total : null, { kind: 'percent', decimals: 0 }),
       },
     };
 

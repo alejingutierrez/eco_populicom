@@ -43,7 +43,8 @@ export interface CachedMetricInsightInput {
   topMunicipalities: Array<{ municipality: string; total: number; negative: number }>;
   /** Total de menciones del periodo + variación vs ventana previa. */
   totalMentions: number;
-  totalMentionsDelta: number; // porcentaje
+  /** Porcentaje; null = sin periodo anterior comparable (en cero o fuera de la cobertura). */
+  totalMentionsDelta: number | null;
 }
 
 /** System prompt del insight cacheado de métricas en la versión de reglas pedida (ver `EditorialRulesVersion`). */
@@ -166,7 +167,15 @@ export function buildCachedMetricInsightPrompt(input: CachedMetricInsightInput, 
           const d = formatMetric(input.metric as DisplayMetricKey, input.value);
           return d.value ? `${d.word} · ${d.value}` : d.word;
         })();
-  const signedDelta = input.totalMentionsDelta > 0 ? `+${input.totalMentionsDelta.toFixed(0)}` : `${input.totalMentionsDelta.toFixed(0)}`;
+  // Sin periodo anterior comparable (en cero, o fuera de la cobertura de la
+  // agencia: DF a 90 días comparaba contra 57 de 90 días, +349 %) no se imprime
+  // un porcentaje. Con base, el texto es byte a byte el de siempre.
+  const d = input.totalMentionsDelta;
+  const signedDelta = d == null ? null : d > 0 ? `+${d.toFixed(0)}` : `${d.toFixed(0)}`;
+  const volumeVsPrev = signedDelta == null ? 'sin periodo anterior comparable' : `${signedDelta}% vs ventana previa de igual duración`;
+  const compareWith = signedDelta == null
+    ? 'comparándolo con su rango habitual (no hay ventana previa comparable: no escribas variaciones contra ella)'
+    : `comparándolo con la ventana previa (${signedDelta}%) o con su rango habitual`;
 
   return `
 AGENCIA: ${input.agencyName} (abreviada: ${input.agencyShortName})
@@ -177,7 +186,7 @@ VALOR: ${valueLabel} (${interp})
 SUBCOMPONENTES NUMÉRICOS DEL VALOR (puedes usarlos como contexto, pero NO los listes como fórmula):
 ${fmtSubcomponents(input.subcomponents)}
 
-VOLUMEN TOTAL DEL PERIODO: ${input.totalMentions} menciones (${signedDelta}% vs ventana previa de igual duración)
+VOLUMEN TOTAL DEL PERIODO: ${input.totalMentions} menciones (${volumeVsPrev})
 
 TOP 5 TÓPICOS DEL PERIODO (ordenados por volumen descendente):
 ${fmtTopics(input.topTopics)}
@@ -193,7 +202,7 @@ Explica en UN párrafo de 3 a 4 oraciones POR QUÉ ${metricLabel(input.metric)} 
 
 1. ABRE POR EL HECHO, no por la métrica. Qué está pasando en la conversación: el reclamo, el evento, la cobertura o el conflicto concreto que produce este valor. Sale de los tópicos, autores y municipios de arriba.
 2. La métrica es la CONSECUENCIA, y aparece después: "eso es lo que tiene el ${metricLabel(input.metric)} en ${valueLabel}".
-3. Di si ese valor es alto o bajo PARA ESTA AGENCIA, comparándolo con la ventana previa (${signedDelta}%) o con su rango habitual. Un número suelto no le dice nada a nadie.
+3. Di si ese valor es alto o bajo PARA ESTA AGENCIA, ${compareWith}. Un número suelto no le dice nada a nadie.
 4. ${v2 ? 'Si hay dos hechos distintos detrás del valor' : 'Si hay dos cosas distintas empujando el valor'}, dilo: eso es más útil que enumerar cinco tópicos.
 
 MAL: "El riesgo de crisis está en alerta porque el tópico Gestión concentra 128 menciones con 63% negativas."

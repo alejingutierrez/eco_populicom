@@ -12,6 +12,9 @@ import {
   ymdInTimeZone,
   isImportQueryId,
   universeFilterSql,
+  PERIOD_DAYS,
+  loadAgencyCoverage,
+  prevWindowBaseline,
 } from '@eco/shared';
 import type {
   PgClientLike,
@@ -40,20 +43,8 @@ const TZ = 'America/Puerto_Rico';
  * arma un composite gobierno reach-weighted.
  */
 
-// Misma tabla de periodos que /api/overview.
-const PERIOD_DAYS: Record<string, number> = {
-  'HOY': 1,
-  '1D': 1,
-  '5D': 5,
-  '7D': 7,
-  '30D': 30,
-  '90D': 90,
-  '1M': 30,
-  '3M': 90,
-  '6M': 180,
-  '1A': 365,
-  'Max': 730,
-};
+// PERIOD_DAYS: el mapa canónico de @eco/shared (dates.ts). A la copia local
+// le faltaba '2M'.
 
 /** Copiado 1:1 de /api/overview: rango personalizado from/to. */
 function parseCustomRange(
@@ -317,11 +308,21 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       active.map(async (a) => {
         // WP-9a: universo por agencia (UNIVERSE_STRICT_AGENCIES; vacío = histórico).
         const uopts = universeOptsForSlug(a.slug);
-        const [cur, prev, report] = await Promise.all([
+        const [cur, prevRaw, report] = await Promise.all([
           loadMetricsForWindow(pool, a.id, startYmd, endYmd, uopts),
           loadMetricsForWindow(pool, a.id, prevStartYmd, prevEndYmd, uopts),
           buildSentimentReport(pool, a.id, startYmd, endYmd, prevStartYmd, prevEndYmd, uopts),
         ]);
+        // Guarda de periodo anterior (@eco/shared/coverage). DF a 90 días
+        // (8-dic-2026): 57 de 90 días del anterior cubiertos, +349 % de volumen
+        // y +75 puntos de riesgo. Sin base entera los índices del anterior van
+        // en null: `formatDelta` escribe «sin base» y la agencia no entra al
+        // ranking ni al compuesto del periodo anterior. La cobertura ya la cargó
+        // loadMetricsForWindow (caché de 5 min): aquí no cuesta otra consulta.
+        const prevBase = prevWindowBaseline(await loadAgencyCoverage(pool, a.id), prevStartYmd, prevEndYmd);
+        const prev: WindowMetrics = prevBase.sentiment
+          ? prevRaw
+          : { ...prevRaw, nss: null, brandHealthIndex: null, crisisRiskScore: null, polarizationIndex: null };
         const src = sourceById.get(a.id);
         const lastIngested = src?.last_ingested_at ? new Date(src.last_ingested_at) : null;
         const lastPublished = src?.last_published_at ? new Date(src.last_published_at) : null;
@@ -341,6 +342,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
           name: nameById.get(a.id) ?? a.slug,
           cur,
           prev,
+          prevVolumeBase: prevBase.volume,
+          prevSentimentBase: prevBase.sentiment,
           report,
           dataState,
           lastIngestedYmd: lastIngested ? ymdInTimeZone(lastIngested, TZ) : null,
@@ -365,7 +368,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const prevHasBaseline = ranked.some((a) => a.prev.brandHealthIndex != null);
     const prevRank = new Map<string, number>();
     if (prevHasBaseline) {
-      [...ranked]
+      // Solo las que tienen base: una sin periodo anterior comparable no
+      // «sube» ni «baja» puestos.
+      ranked.filter((a) => a.prevSentimentBase)
         .sort((x, y) => bhiOf(y.prev) - bhiOf(x.prev))
         .forEach((a, i) => prevRank.set(a.slug, i + 1));
     }
@@ -411,7 +416,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
             crisis: formatDelta(crisis, a.prev.crisisRiskScore, { kind: 'absolute', decimals: 2, suffix: ' pts', invert: true }),
             // Sin menciones en la ventana la velocidad no tiene base (antes
             // formatDelta(0, 0) = «0% estable»).
-            totalMentions: noData
+            totalMentions: noData || !a.prevVolumeBase
               ? formatDelta(null, null)
               : formatDelta(a.cur.totals.total, a.prev.totals.total, { kind: 'percent', decimals: 0 }),
           },
@@ -432,6 +437,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const compNssPrev = reachWeighted(prevMetrics, (m) => m.nss);
     const compCrisisPrev = reachWeighted(prevMetrics, (m) => m.crisisRiskScore);
     const compMentions = curMetrics.reduce((s, m) => s + m.totals.total, 0);
+    // El compuesto anterior solo es comparable si TODAS las agencias que
+    // entran al actual tienen base: con una fuera, compara conjuntos distintos.
+    const compSentimentBase = ranked.every((a) => a.prevSentimentBase);
+    const compVolumeBase = ranked.every((a) => a.prevVolumeBase);
     const compMentionsPrev = prevMetrics.reduce((s, m) => s + m.totals.total, 0);
     const compReach = curMetrics.reduce((s, m) => s + m.totalReach, 0);
 
@@ -451,10 +460,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         polarization: formatMetric('polarization', compPol),
       },
       deltaDisplay: {
-        bhi: formatDelta(compBhi, compBhiPrev, { kind: 'absolute', decimals: 1, suffix: '' }),
-        nss: formatDelta(compNss, compNssPrev, { kind: 'absolute', decimals: 1, suffix: ' pts' }),
-        crisis: formatDelta(compCrisis, compCrisisPrev, { kind: 'absolute', decimals: 2, suffix: ' pts', invert: true }),
-        totalMentions: formatDelta(compMentions, compMentionsPrev, { kind: 'percent', decimals: 0 }),
+        bhi: formatDelta(compBhi, compSentimentBase ? compBhiPrev : null, { kind: 'absolute', decimals: 1, suffix: '' }),
+        nss: formatDelta(compNss, compSentimentBase ? compNssPrev : null, { kind: 'absolute', decimals: 1, suffix: ' pts' }),
+        crisis: formatDelta(compCrisis, compSentimentBase ? compCrisisPrev : null, { kind: 'absolute', decimals: 2, suffix: ' pts', invert: true }),
+        totalMentions: formatDelta(compMentions, compVolumeBase ? compMentionsPrev : null, { kind: 'percent', decimals: 0 }),
       },
     };
 

@@ -2,7 +2,7 @@
  * Índices V5 (oct-2026): las propiedades que motivaron el cambio, como pruebas.
  * Ver el encabezado de packages/shared/src/metrics.ts.
  */
-import { MIN_WINDOW_MENTIONS, calculateMetrics, loadMetricsForWindow, longUsualNegShare, type DailyAggregates, type HistoricalSnapshot } from '@eco/shared';
+import { MIN_WINDOW_MENTIONS, calculateMetrics, crisisBaselineOf, loadMetricsForWindow, longUsualNegShare, type DailyAggregates, type HistoricalSnapshot } from '@eco/shared';
 
 function agg(over: Partial<DailyAggregates> = {}): DailyAggregates {
   return {
@@ -198,6 +198,38 @@ describe('Riesgo de crisis V5.3: una crisis sostenida no se vuelve «lo usual»'
   test('acepta fechas como Date (pg devuelve DATE así en el lambda)', () => {
     const asDates = df.map((h) => ({ ...h, date: new Date(h.date + 'T00:00:00Z') as unknown as string }));
     expect(longUsualNegShare(asDates)).toBe(longUsualNegShare(df));
+  });
+
+  // Rótulo de la base (dic-2026): crisisBaselineOf dice cuál de las dos bases
+  // usó calculateMetrics y de qué días sale. DF, 8-dic: a 30 días el riesgo se
+  // medía contra la base larga (44.1 %) y a 90 contra la corta (24.2 %).
+  test('crisisBaselineOf: base larga con sus 90 días cuando el último mes ya venía alto', () => {
+    const b = crisisBaselineOf(df)!;
+    expect(b).toMatchObject({ kind: 'larga', fromYmd: '2026-07-27', toYmd: '2026-10-24', days: 90 });
+    expect(b.negShare).toBe(longUsualNegShare(df));
+  });
+  test('crisisBaselineOf: base corta (los 30 días previos) cuando no se aparta de la larga', () => {
+    const steady = dated(90, (i) => (i < 30 ? [100, 33] : [100, 30]));
+    expect(crisisBaselineOf(steady)).toEqual({ negShare: 0.33, kind: 'corta', fromYmd: '2026-09-25', toYmd: '2026-10-24', days: 30 });
+  });
+  test('crisisBaselineOf: la base larga no cuenta los días anteriores al quiebre de serie', () => {
+    const crossing = Array.from({ length: 90 }, (_, i) => {
+      const date = new Date(Date.UTC(2026, 5, 11 - i)).toISOString().slice(0, 10);
+      // 30 días recientes en 60 %, desde el quiebre en 40 %, antes en 15 %.
+      const neg = i < 30 ? 60 : date >= '2026-04-20' ? 40 : 15;
+      return { date, totalMentions: 100, negativeCount: neg, nss: -25, totalReach: 20_000, totalEngagementScore: 900, engagementRate: 1.85 };
+    });
+    expect(crisisBaselineOf(crossing)).toMatchObject({ kind: 'larga', fromYmd: '2026-04-20', toYmd: '2026-06-11', days: 53 });
+  });
+  test('crisisBaselineOf es la base que usa calculateMetrics (misma decisión, no una copia)', () => {
+    for (const h of [df, df.slice(0, 30), dated(90, (i) => (i < 30 ? [100, 33] : [100, 30])), df.slice(0, 6), []]) {
+      const b = crisisBaselineOf(h);
+      const m = calculateMetrics(window55, h, 5);
+      expect(m.crisisBaselineNegShare).toBe(b ? Math.round(b.negShare * 1000) / 1000 : null);
+    }
+  });
+  test('crisisBaselineOf: sin 7 días de historia no hay base', () => {
+    expect(crisisBaselineOf(df.slice(0, 6))).toBeNull();
   });
 });
 

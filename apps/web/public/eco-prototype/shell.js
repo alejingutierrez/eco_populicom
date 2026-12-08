@@ -1180,6 +1180,9 @@ function PertinenceToggle({ includeLow, onChange, total, universeTotal, label, c
 // porcentaje: se dice la diferencia absoluta y se rotula «base baja».
 function ecoBaseDeltaInfo(bd) {
   if (!bd || bd.abs == null || !Number.isFinite(Number(bd.abs))) return null;
+  // El periodo anterior empieza antes de que hubiera datos de la agencia
+  // (guarda de cobertura del API): no hay base, ni porcentaje ni diferencia.
+  if (bd.partialBase) return { arrow: '·', abs: 0, pct: null, low: true, none: true, txt: '— sin base', title: 'El periodo anterior empieza antes de que hubiera datos de esta agencia: no hay base de comparación.' };
   const abs = Number(bd.abs);
   const arrow = abs > 0 ? '▲' : abs < 0 ? '▼' : '·';
   const sign = abs > 0 ? '+' : abs < 0 ? '−' : '';
@@ -1221,12 +1224,14 @@ const ECO_KIND_PLURAL = {
 function CompositionBar({ composition, onPick, windowLabel }) {
   const bk = composition && composition.byKind;
   const kCur = bk && bk.current && bk.current.total > 0 ? bk.current : null;
-  const kPrev = bk && bk.previous && bk.previous.total > 0 ? bk.previous : null;
+  // Periodo anterior fuera de la cobertura: no se compara contra él.
+  const noPrevBase = !!(composition && composition.prevBaseline && !composition.prevBaseline.volume);
+  const kPrev = !noPrevBase && bk && bk.previous && bk.previous.total > 0 ? bk.previous : null;
   const cs = composition && composition.commentShare;
   // Total, comentarios y porcentaje: de los tipos si existen (son los que abre el clic), si no de commentShare.
   const cur = kCur ? { total: kCur.total, comments: kCur.comment, pct: (kCur.comment / kCur.total) * 100 } : (cs && cs.current);
   if (!cur || !(cur.total > 0)) return null;
-  const prev = kCur ? (kPrev ? { total: kPrev.total, comments: kPrev.comment, pct: (kPrev.comment / kPrev.total) * 100 } : null) : (cs && cs.previous);
+  const prev = noPrevBase ? null : kCur ? (kPrev ? { total: kPrev.total, comments: kPrev.comment, pct: (kPrev.comment / kPrev.total) * 100 } : null) : (cs && cs.previous);
   const pct = Math.max(0, Math.min(100, Number(cur.pct) || 0));
   const dpts = kCur ? (prev ? Number((cur.pct - prev.pct).toFixed(1)) : null) : (cs && cs.deltaPts);
   const fmtN = (n) => Number(n).toLocaleString('es-PR');

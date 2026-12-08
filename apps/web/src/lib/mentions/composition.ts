@@ -25,6 +25,7 @@ import {
   type BaseDelta,
   type CommentShare,
   type PgClientLike,
+  type PrevWindowBaseline,
   type SentimentTotals,
   type UniverseOptions,
 } from '@eco/shared';
@@ -54,12 +55,24 @@ export interface CompositionPayload {
   };
   /** Variación contra la ventana previa con base mínima (porcentaje solo si prev ≥ minBase). */
   deltas: {
-    total: BaseDelta;
-    positive: BaseDelta;
-    neutral: BaseDelta;
-    negative: BaseDelta;
+    total: GuardedDelta;
+    positive: GuardedDelta;
+    neutral: GuardedDelta;
+    negative: GuardedDelta;
   };
+  /**
+   * Si el periodo anterior está entero dentro de la cobertura de la agencia.
+   * Ausente cuando el llamador no lo pasó (se asume base entera, como antes).
+   */
+  prevBaseline?: PrevWindowBaseline;
 }
+
+/**
+ * `BaseDelta` + la marca de base parcial: el periodo anterior no está entero
+ * dentro de la cobertura, así que no se ofrece porcentaje (`pct = null`) y la
+ * SPA pinta «sin base». `prev`, `cur` y `abs` siguen siendo los conteos reales.
+ */
+export type GuardedDelta = BaseDelta & { partialBase?: true };
 
 export interface CompositionWindow {
   startYmd: string;
@@ -75,21 +88,29 @@ export function buildComposition(
   totals: { cur: SentimentTotals; prev: SentimentTotals },
   opts: UniverseOptions | undefined,
   byKind: { current: KindCounts; previous: KindCounts } = { current: emptyKindCounts(), previous: emptyKindCounts() },
+  /** Guarda de periodo anterior (@eco/shared/coverage). Sin ella, base entera. */
+  prevBase?: PrevWindowBaseline,
 ): CompositionPayload {
+  // DF a 90 días (8-dic-2026): 57 de 90 días del anterior cubiertos y el
+  // volumen salía +349 %. Sin base entera no hay porcentaje ni puntos.
+  const partial = !!prevBase && !prevBase.volume;
+  const delta = (prevN: number, curN: number): GuardedDelta =>
+    partial ? { ...minBaseDelta(prevN, curN), pct: null, partialBase: true } : minBaseDelta(prevN, curN);
   return {
     universe: { strict: !!opts?.strictUniverse, label: universeLabel(opts, false) },
     byKind,
     commentShare: {
       current: cur,
       previous: prev,
-      deltaPts: cur.total > 0 && prev.total > 0 ? Number((cur.pct - prev.pct).toFixed(1)) : null,
+      deltaPts: !partial && cur.total > 0 && prev.total > 0 ? Number((cur.pct - prev.pct).toFixed(1)) : null,
     },
     deltas: {
-      total: minBaseDelta(totals.prev.total, totals.cur.total),
-      positive: minBaseDelta(totals.prev.positive, totals.cur.positive),
-      neutral: minBaseDelta(totals.prev.neutral, totals.cur.neutral),
-      negative: minBaseDelta(totals.prev.negative, totals.cur.negative),
+      total: delta(totals.prev.total, totals.cur.total),
+      positive: delta(totals.prev.positive, totals.cur.positive),
+      neutral: delta(totals.prev.neutral, totals.cur.neutral),
+      negative: delta(totals.prev.negative, totals.cur.negative),
     },
+    ...(prevBase ? { prevBaseline: prevBase } : {}),
   };
 }
 
@@ -153,6 +174,8 @@ export async function loadComposition(
   totals: { cur: SentimentTotals; prev: SentimentTotals },
   /** Slug y nombre de la agencia (para los autores propios del tipo); si falta se consulta. */
   agency?: MentionKindAgency | null,
+  /** Guarda de periodo anterior; sin ella no cambia nada. */
+  prevBase?: PrevWindowBaseline,
 ): Promise<CompositionPayload> {
   const o: UniverseOptions = { ...opts, strictUniverse: !!opts?.strictUniverse };
   let ag = agency;
@@ -166,5 +189,5 @@ export async function loadComposition(
     kindCounts(pool, agencyId, { startYmd: win.startYmd, endYmd: win.endYmd }, o, ag),
     kindCounts(pool, agencyId, { startYmd: win.prevStartYmd, endYmd: win.prevEndYmd }, o, ag),
   ]);
-  return buildComposition(cur, prev, totals, opts, { current: kCur, previous: kPrev });
+  return buildComposition(cur, prev, totals, opts, { current: kCur, previous: kPrev }, prevBase);
 }

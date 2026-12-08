@@ -297,6 +297,10 @@ export function periodComposerInput(
   opts: PeriodComposerInputOptions,
   samples: ComposerInput['samples'],
 ): ComposerInput {
+  // Guarda de periodo anterior: sin base entera el motor no recibe totales,
+  // variación ni composición del anterior. `deltaVsPrev` también va en null:
+  // con él `resolvePrevTotals` reconstruiría los totales que se quieren callar.
+  const noPrev = !!agg.noPrevBaseline;
   return {
     agency: { id: opts.agencyId, name: opts.agencyName, shortName: opts.shortName },
     window: {
@@ -307,15 +311,15 @@ export function periodComposerInput(
       timeZone: 'America/Puerto_Rico',
     },
     totals: agg.totals,
-    prevTotals: opts.prevTotals ?? null,
-    deltaVsPrev: agg.deltaVsPrevWeek,
+    prevTotals: noPrev ? null : opts.prevTotals ?? null,
+    deltaVsPrev: noPrev ? null : agg.deltaVsPrevWeek,
     dailySeries: agg.dailySeries,
     topics: agg.byTopic.map((t) => ({ topic: t.topic, total: t.total, negative: t.negative, neutral: t.neutral, positive: t.positive })),
     sources: agg.topSources ?? [],
     municipalities: agg.byMunicipality,
     emotions: agg.topEmotions ?? [],
     composition: opts.commentShare
-      ? { week: opts.commentShare, prevWeek: opts.prevCommentShare ?? null }
+      ? { week: opts.commentShare, prevWeek: noPrev ? null : opts.prevCommentShare ?? null }
       : null,
     samples,
   };

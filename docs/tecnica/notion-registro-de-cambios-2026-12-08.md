@@ -1,6 +1,6 @@
 # 14. Registro de cambios (para pegar en Notion, bajo «Documentación Técnica»)
 
-No se pudo crear en Notion el 8-dic-2026: el espacio alcanzó el límite de bloques de su plan. Este archivo es el texto listo para pegar.
+No se pudo crear en Notion el 8-dic-2026 (dos intentos, el segundo con el conector ya conectado): el espacio alcanzó el límite de bloques de su plan. Este archivo es el texto listo para pegar.
 
 Qué cambió en la plataforma desde la última revisión de la documentación. Se actualiza cada dos lunes. Las páginas 1 a 13 de Notion se escribieron el 27 de mayo de 2026: donde esta página contradiga a una de ellas, vale esta página hasta que aquella se reescriba.
 
@@ -9,6 +9,15 @@ Qué cambió en la plataforma desde la última revisión de la documentación. S
 ## Revisión del 8 de diciembre de 2026
 
 Cubre lo publicado del 4 de noviembre al 8 de diciembre.
+
+### Publicado el 8 de diciembre
+
+- Vista de gabinete para el cliente: entra quien tiene asignada la agencia de la Gobernadora y alguna más, y ve solo las suyas. Recargar `/exec` ya no da error.
+- Lente ciudadano bajo la Tabla y la Sala: conversación en redes por tema, con las publicaciones de personas aparte de las de páginas y sin contar dos veces lo que está en dos agencias.
+- Narrativas: lista y marca de los temas que se apagaron y volvieron. El agrupador guarda desde hoy el historial de estados.
+- 30 contra 90 días: un cambio contra un periodo anterior que no está entero dentro de la cobertura sale «sin base»; la tarjeta de riesgo dice contra qué se mide; la lista de Menciones usa la misma ventana que el resto.
+- Textos del periodo: lo que lee el modelo sale del mismo universo que las tejas, la muestra se reparte en el tiempo en ventanas de más de 31 días y el texto ya no se corta a media frase.
+- Backtest del aviso de crisis por agencia (150 días, 72 días etiquetados): el umbral 0.40 se mantiene; lo que sobra es repetición dentro de un mismo episodio.
 
 ### Ingesta de Brandwatch
 

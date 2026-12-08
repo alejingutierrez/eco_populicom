@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPool } from '@eco/database';
-import { PERIOD_DAYS, closedWindowYmdInTZ, type PgClientLike } from '@eco/shared';
+import { PERIOD_DAYS, dashboardPresetWindowYmdInTZ, type PgClientLike } from '@eco/shared';
 import { resolveAgencyId } from '@/lib/agency';
 import { requireAuth } from '@/lib/auth/require-admin';
 import { consume, clientKey } from '@/lib/rate-limit';
@@ -29,7 +29,9 @@ const inflight = new Map<string, Promise<unknown>>();
 function resolveWindow(sp: URLSearchParams): GeoWindow {
   const from = sp.get('from'), to = sp.get('to');
   if (from && to && /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to) && from <= to) return { startYmd: from, endYmd: to };
-  const w = closedWindowYmdInTZ(PERIOD_DAYS[sp.get('period') ?? '1M'] ?? 30, new Date(), TZ);
+  // Mismo preset que /api/eco-data (termina HOY; '1D' = ayer). Antes cerraba ayer.
+  const period = sp.get('period') ?? '1M';
+  const w = dashboardPresetWindowYmdInTZ(period, PERIOD_DAYS[period] ?? 30, new Date(), TZ);
   return { startYmd: w.startYmd, endYmd: w.endYmd };
 }
 

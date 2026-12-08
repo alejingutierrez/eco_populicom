@@ -82,6 +82,13 @@ export interface WeeklyAggregates {
     neutral: number;
     positive: number;
   };
+  /**
+   * El periodo anterior NO está entero dentro de la cobertura de la agencia
+   * (`prevWindowBaseline` de coverage.ts): los prompts no imprimen la variación
+   * contra él. DF a 90 días (8-dic-2026) comparaba contra 57 de 90 días y el
+   * modelo recibía «+349 %» para citarlo. Ausente = con base, texto de siempre.
+   */
+  noPrevBaseline?: boolean;
   dailySeries: Array<{
     date: string;                    // YYYY-MM-DD
     negative: number;
@@ -138,6 +145,15 @@ export const INSIGHTS_SYSTEM_PROMPT = /* @__PURE__ */ buildInsightsSystemPrompt(
 // PROMPT 1 — Insights por sentimiento (3 bloques de hasta 2 insights)
 // ============================================================
 
+/**
+ * «+12% vs previo», o «sin periodo anterior comparable» cuando el anterior no
+ * está entero dentro de la cobertura (`noPrevBaseline`). Con base, el texto es
+ * byte a byte el de siempre.
+ */
+function vsPrev(aggregates: WeeklyAggregates, delta: number, label: string): string {
+  return aggregates.noPrevBaseline ? 'sin periodo anterior comparable' : `${signed(delta)}% ${label}`;
+}
+
 export function buildSentimentInsightsPrompt(
   aggregates: WeeklyAggregates,
   samples: {
@@ -178,9 +194,9 @@ PERIODO ANALIZADO: ${periodStart} al ${periodEnd} (7 días naturales cerrados, z
 NOTA SOBRE PERTINENCIA: las muestras de menciones que recibes a continuación están pre-filtradas a pertinencia 'alta' o 'media' por el NLP — son las relevantes para la agencia. Las menciones de pertinencia 'baja' SÍ están contadas en los totales del termómetro y la tendencia diaria (para mantener paridad con el dashboard), pero NO debes inventar insights sobre ellas porque no son señal — son ruido. Si describes el volumen total, descríbelo tal cual; no especules sobre lo que dicen las de baja pertinencia.
 
 TOTALES DEL PERIODO:
-- Negativo: ${totals.negative} menciones (${pct(totals.negative, totals.total)}% del total, ${signed(deltaVsPrevWeek.negative)}% vs. los 7 días previos)
-- Neutral:  ${totals.neutral}  menciones (${pct(totals.neutral, totals.total)}%, ${signed(deltaVsPrevWeek.neutral)}% vs. previo)
-- Positivo: ${totals.positive} menciones (${pct(totals.positive, totals.total)}%, ${signed(deltaVsPrevWeek.positive)}% vs. previo)
+- Negativo: ${totals.negative} menciones (${pct(totals.negative, totals.total)}% del total, ${vsPrev(aggregates, deltaVsPrevWeek.negative, 'vs. los 7 días previos')})
+- Neutral:  ${totals.neutral}  menciones (${pct(totals.neutral, totals.total)}%, ${vsPrev(aggregates, deltaVsPrevWeek.neutral, 'vs. previo')})
+- Positivo: ${totals.positive} menciones (${pct(totals.positive, totals.total)}%, ${vsPrev(aggregates, deltaVsPrevWeek.positive, 'vs. previo')})
 - Total:    ${totals.total}
 
 VOLUMEN DIARIO (todas las menciones por fecha y sentimiento):
@@ -442,9 +458,9 @@ VENTANA: ${aggregates.periodStart} al ${aggregates.periodEnd} (${days} ${days ==
 SCOPE: describe la VENTANA COMPLETA, NO solo el último día. El resumen debe sintetizar lo que pasó en TODO el periodo seleccionado.
 
 TOTALES DEL PERIODO:
-- Negativo: ${totals.negative} (${pct(totals.negative, totals.total)}%, ${signed(deltaVsPrevWeek.negative)}% vs ventana previa)
-- Neutral:  ${totals.neutral}  (${pct(totals.neutral, totals.total)}%, ${signed(deltaVsPrevWeek.neutral)}% vs previa)
-- Positivo: ${totals.positive} (${pct(totals.positive, totals.total)}%, ${signed(deltaVsPrevWeek.positive)}% vs previa)
+- Negativo: ${totals.negative} (${pct(totals.negative, totals.total)}%, ${vsPrev(aggregates, deltaVsPrevWeek.negative, 'vs ventana previa')})
+- Neutral:  ${totals.neutral}  (${pct(totals.neutral, totals.total)}%, ${vsPrev(aggregates, deltaVsPrevWeek.neutral, 'vs previa')})
+- Positivo: ${totals.positive} (${pct(totals.positive, totals.total)}%, ${vsPrev(aggregates, deltaVsPrevWeek.positive, 'vs previa')})
 - Total:    ${totals.total}
 
 VOLUMEN POR DÍA DEL PERIODO:
@@ -477,7 +493,9 @@ ESTRUCTURA RECOMENDADA (puedes reordenar pero cubre los 3 planos):
 3. **POSICIÓN DE LA AGENCIA en su conversación**: ¿qué REVELA esta ventana sobre cómo se está construyendo la imagen pública de la agencia? ¿Hay narrativas en tensión (una positiva institucional vs una negativa estructural)? ¿Hay un tópico que está mutando de coyuntural a estructural? ¿Hay asimetría entre canales (negativo en LinkedIn, positivo en Facebook)?
 
 REQUISITOS DE FORMA:
-- Cita el volumen total del periodo (${totals.total}) Y la variación más significativa vs ventana previa (negativo ${signed(deltaVsPrevWeek.negative)}% / positivo ${signed(deltaVsPrevWeek.positive)}%).
+${aggregates.noPrevBaseline
+    ? `- Cita el volumen total del periodo (${totals.total}). NO compares con la ventana previa ni escribas variaciones contra ella: empieza antes de que hubiera datos de la agencia y no hay base de comparación.`
+    : `- Cita el volumen total del periodo (${totals.total}) Y la variación más significativa vs ventana previa (negativo ${signed(deltaVsPrevWeek.negative)}% / positivo ${signed(deltaVsPrevWeek.positive)}%).`}
 - Nombra 2–3 elementos propios concretos del periodo (tópico, medio, autor, evento, municipio). No genérico.
 - Cuando relevante, distingue ESTRUCTURAL (distribuido en días/autores) de COYUNTURAL (1-2 días/fuentes).
 - Habla del PERIODO ("la ventana del X al Y", "los últimos N días", "la semana"). NUNCA "hoy" ni "el día reportado".

@@ -29,7 +29,8 @@
 
 import type { PgClientLike } from './aggregations/sentiment-report';
 import { isImportQueryId } from './bunker-import';
-import { addDaysYmd, ymdInTimeZone } from './dates';
+import { daysBetweenYmd } from './aggregations/pr-range';
+import { addDaysYmd, ymdInTimeZone, SENTIMENT_SERIES_START } from './dates';
 
 /** Días con menciones, de 7, que marcan el arranque de la cobertura continua. */
 export const COVERAGE_MIN_DAYS = 4;
@@ -125,4 +126,45 @@ export function coverageFromRow(row: {
 export function reportWindowNow(coverage: AgencyCoverage, nowUtc: Date): Date {
   if (!coverage.importFed || !coverage.lastPublishedAt) return nowUtc;
   return coverage.lastPublishedAt < nowUtc ? coverage.lastPublishedAt : nowUtc;
+}
+
+/** Si el periodo anterior de una ventana sirve de base de comparación. */
+export interface PrevWindowBaseline {
+  /** Días del periodo anterior (inclusive en ambos extremos). */
+  days: number;
+  /** De ésos, cuántos caen dentro de la cobertura continua de la agencia. */
+  coveredDays: number;
+  /** El anterior está ENTERO dentro de la cobertura: su volumen es comparable. */
+  volume: boolean;
+  /** Además empieza después del quiebre de serie: neto, salud y riesgo son comparables. */
+  sentiment: boolean;
+}
+
+/**
+ * ¿El periodo anterior `[prevStartYmd, prevEndYmd]` está entero dentro de la
+ * cobertura de la agencia? Si no, cualquier cambio contra él compara días con
+ * datos contra días en los que todavía no se recolectaba, y hay que pintarlo
+ * «sin base» (`formatDelta` con `prev = null`), no como porcentaje.
+ *
+ * Medido el 8-dic-2026 en DF (cobertura desde el 15-jul) a 90 días: el
+ * anterior era 12-jun → 9-sep, con 57 de 90 días cubiertos, y el tablero
+ * pintaba +349 % de volumen, +75 puntos de riesgo y −31.2 de neto. A 30 días
+ * (10-oct → 8-nov) los 30 están cubiertos y la base vale.
+ *
+ * `sentiment` pide además que el anterior no cruce `SENTIMENT_SERIES_START`:
+ * antes de esa fecha el sentimiento se clasificaba con otra calibración.
+ * Sin cobertura (agencia sin menciones) no hay base de nada.
+ */
+export function prevWindowBaseline(
+  coverage: Pick<AgencyCoverage, 'startYmd'>,
+  prevStartYmd: string,
+  prevEndYmd: string,
+): PrevWindowBaseline {
+  const days = Math.max(0, daysBetweenYmd(prevStartYmd, prevEndYmd) + 1);
+  const start = coverage.startYmd;
+  if (!start || days === 0) return { days, coveredDays: 0, volume: false, sentiment: false };
+  const firstCovered = start > prevStartYmd ? start : prevStartYmd;
+  const coveredDays = firstCovered > prevEndYmd ? 0 : daysBetweenYmd(firstCovered, prevEndYmd) + 1;
+  const volume = coveredDays === days;
+  return { days, coveredDays, volume, sentiment: volume && prevStartYmd >= SENTIMENT_SERIES_START };
 }

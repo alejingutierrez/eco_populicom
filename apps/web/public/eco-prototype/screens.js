@@ -418,7 +418,9 @@ function scChange(m, k) {
   // porcentaje —«+1400 %»— sino la diferencia absoluta y el rótulo «base baja».
   if (k === 'volume') {
     const bd = D.COMPOSITION && D.COMPOSITION.deltas && D.COMPOSITION.deltas.total;
-    const info = bd && bd.pct == null && bd.prev > 0 ? ecoBaseDeltaInfo(bd) : null;
+    // Con el periodo anterior fuera de la cobertura (partialBase) no es «base
+    // baja»: es sin base, y lo dice deltaDisplay más abajo.
+    const info = bd && !bd.partialBase && bd.pct == null && bd.prev > 0 ? ecoBaseDeltaInfo(bd) : null;
     if (info) return { txt: `${info.txt} · base baja`, cls: 'flat', title: info.title };
   }
   const d = m.deltaDisplay && m.deltaDisplay[SC_MET[k].dd];
@@ -1564,15 +1566,20 @@ function MentionsScreen({ onMentionClick }) {
   }, [queryInput]);
   React.useEffect(() => { setPage(1); }, [filters.sentiment, filters.source, filters.topic, filters.region, filters.sortBy, day, kind, adverse, includeLow]);
 
+  // Una sola ventana: la lista manda los mismos `from`/`to` de D.PERIOD que los
+  // análisis. Antes mandaba solo `period` y el servidor contaba «ahora − N×24 h»:
+  // la lista traía de +1 a +43 menciones más que el total del tablero (8-dic-2026).
   const baseParams = () => {
+    const w = ecoDataWindow();
     const p = new URLSearchParams(window.ecoGetPeriodParams());
+    if (w.from && w.to) { p.set('from', w.from); p.set('to', w.to); }
     if (agencyKey) p.set('agency', agencyKey);
     return p;
   };
   // Los análisis (por día, mapa, historias, quién amplifica, lenguaje) son del
-  // periodo CERRADO que muestra la página (D.PERIOD), no de la lista en vivo:
-  // con la ventana rolante el 16-oct de DF salía con 20 menciones (de 231) y la
-  // barra abría una lista de 231 (QA oct-2026). La lista sigue «en vivo».
+  // periodo que muestra la página (D.PERIOD): con la ventana rolante el 16-oct
+  // de DF salía con 20 menciones (de 231) y la barra abría una lista de 231
+  // (QA oct-2026).
   const analysisParams = () => {
     const w = ecoDataWindow();
     const p = new URLSearchParams(w.from && w.to ? { from: w.from, to: w.to } : window.ecoGetPeriodParams());
@@ -2359,7 +2366,8 @@ function StComposition({ comp, onPick }) {
   if (!cur || !(cur.total > 0)) return null;
   const bd = comp.deltas || {};
   const rows = [['Menciones', bd.total, 'volume'], ['Positivas', bd.positive, 'positiveCount'], ['Neutrales', bd.neutral, 'volume'], ['Negativas', bd.negative, 'negativeCount']];
-  const low = rows.some(([, d]) => d && d.pct == null && d.prev > 0);
+  const low = rows.some(([, d]) => d && !d.partialBase && d.pct == null && d.prev > 0);
+  const partial = rows.some(([, d]) => d && d.partialBase);
   return (
     <div className="card">
       <div className="card-hd"><div><div className="card-hd-title">Composición de la conversación</div><div className="card-hd-sub">de qué está hecho el volumen · y cuánto cambió contra el periodo previo</div></div></div>
@@ -2370,6 +2378,7 @@ function StComposition({ comp, onPick }) {
             <div key={l}><span className="eco-deltas-k">{l}</span><b className="num">{fmt(d.cur)}</b><BaseDeltaBadge bd={d} metricKey={key} /><span className="eco-deltas-p num">antes {fmt(d.prev)}</span></div>
           ))}
         </div>
+        {partial && <div className="st-note">El periodo previo empieza antes de que hubiera datos de esta agencia: no se compara contra él.</div>}
         {low && <div className="st-note">Cuando el periodo previo tiene menos de {(bd.total && bd.total.minBase) || 30} menciones no se muestra porcentaje (un cambio de 3 a 40 no es «+1.200 %»): se muestra solo la diferencia.</div>}
       </div>
     </div>
@@ -6926,6 +6935,16 @@ function OverviewHighlights({ metrics, crisis, onOpenInsight }) {
     C.last && (!C.peak || C.last.date !== C.peak.date) && { k: `Cierre del ${dayLabel(C.last.date)}`, v: pctOf(C.last.score) + '%' },
     C.prevWindow != null && { k: 'Ventana previa', v: pctOf(C.prevWindow) + '%' },
   ].filter(Boolean);
+  // Contra qué se mide: el riesgo compara las negativas de la ventana con lo
+  // usual de la agencia, y lo usual no es lo mismo a 30 que a 90 días (DF,
+  // 8-dic-2026: Elevado contra 44 % a 30 días, Crisis contra 24 % a 90).
+  const B = C.baseline || null;
+  const shortDay = (ymd) => new Date(ymd + 'T12:00:00').toLocaleDateString('es-PR', { day: 'numeric', month: 'short' }).replace('.', '');
+  const baseNote = B && B.fromYmd && B.toYmd
+    ? (B.kind === 'larga'
+        ? `Se compara con lo usual de la agencia: ${Math.round(B.negSharePct)}% de menciones negativas en los ${B.days} días anteriores (${shortDay(B.fromYmd)} – ${shortDay(B.toYmd)}). Se usa ese tramo largo porque el último mes ya venía más negativo de lo normal.`
+        : `Se compara con lo usual de la agencia: ${Math.round(B.negSharePct)}% de menciones negativas en los ${B.days} días anteriores (${shortDay(B.fromYmd)} – ${shortDay(B.toYmd)}).`)
+    : null;
   const mobile = window.ecoIsMobile();
   const divider = mobile
     ? { paddingTop: 'var(--sp-3)', borderTop: '1px solid var(--hairline)' }
@@ -6966,6 +6985,11 @@ function OverviewHighlights({ metrics, crisis, onOpenInsight }) {
               <span className="num" style={{ fontWeight: 600, color: r.color || 'var(--text)' }}>{r.v}</span>
             </div>
           ))}
+        </div>
+      )}
+      {baseNote && (
+        <div style={{ gridColumn: '1 / -1', paddingTop: 'var(--sp-3)', borderTop: '1px solid var(--hairline)', fontSize: 'var(--fs-overline)', color: 'var(--text-3)', lineHeight: 1.5 }}>
+          {baseNote}
         </div>
       )}
     </button>

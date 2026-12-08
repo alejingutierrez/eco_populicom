@@ -25,6 +25,8 @@ import {
   formatUpdatedAtLabel,
   ymdInTimeZone,
   universeFilterSql,
+  PERIOD_DAYS,
+  prevWindowBaseline,
 } from '@eco/shared';
 import { resolveAgencyId, resolveAllowedAgencySlugs, filterAgenciesForCaller, execScopeFor } from '@/lib/agency';
 import { requirePageAccess } from '@/lib/auth/require-admin';
@@ -35,11 +37,9 @@ import { loadComposition } from '@/lib/mentions/composition';
 
 export const dynamic = 'force-dynamic';
 
-const PERIOD_DAYS: Record<string, number> = {
-  'HOY': 1, '1D': 1, '5D': 5, '7D': 7, '30D': 30, '90D': 90,
-  '1M': 30, '2M': 60, '3M': 90, '6M': 180, '1A': 365, 'Max': 730,
-  '24h': 1, '7d': 7, '30d': 30, '90d': 90,
-};
+// PERIOD_DAYS: el mapa canónico de @eco/shared (dates.ts). La copia local
+// traía además '24h', '7d', '30d' y '90d', que la SPA no manda (son las claves
+// del mock de data.js); una clave desconocida sigue cayendo a 30 días.
 
 /**
  * Parse y validación del rango personalizado from / to.
@@ -344,9 +344,22 @@ export async function GET(request: NextRequest) {
 
     // WP-9a: composición (comentarios de usuarios) y deltas con base mínima.
     // Aditivo: ningún campo anterior del payload cambia.
+    // Guarda de periodo anterior (@eco/shared/coverage): si el anterior no está
+    // entero dentro de la cobertura, los cambios salen «sin base». DF a 90 días
+    // (8-dic-2026): 57 de 90 días cubiertos pintaban +349 % de volumen, +75
+    // puntos de riesgo y −31.2 de neto. La cobertura va cacheada 5 minutos.
+    const prevBase = prevWindowBaseline(await loadAgencyCoverage(pool, agencyId), prevStartYmd, prevEndYmd);
+    const prevVol = prevBase.volume ? volPrev.total : null;
+    // Neto, salud, riesgo, polarización e interacción piden además que el
+    // anterior no cruce el quiebre de serie del sentimiento.
+    const prevM = prevBase.sentiment
+      ? winPrev
+      : { nss: null, brandHealthIndex: null, crisisRiskScore: null, engagementRate: null, polarizationIndex: null };
+
     const composition = await loadComposition(
       pool, agencyId, { startYmd, endYmd, prevStartYmd, prevEndYmd }, uopts, { cur: volCur, prev: volPrev },
       (() => { const a = agencyRows.find((r) => r.id === agencyId); return a ? { slug: a.slug, name: a.name } : undefined; })(),
+      prevBase,
     );
 
     // Deltas vs ventana previa de igual duración.
@@ -354,15 +367,15 @@ export async function GET(request: NextRequest) {
       if (cur == null || prev == null) return 0;
       return Number((cur - prev).toFixed(decimals));
     };
-    const pctDelta = (cur: number, prev: number) =>
-      prev > 0 ? Number((((cur - prev) / prev) * 100).toFixed(1)) : 0;
+    const pctDelta = (cur: number, prev: number | null) =>
+      prev != null && prev > 0 ? Number((((cur - prev) / prev) * 100).toFixed(1)) : 0;
 
     const snapDeltas = {
-      nssDelta: safeDelta(winCur.nss, winPrev.nss, 1),
-      brandHealthDelta: safeDelta(winCur.brandHealthIndex, winPrev.brandHealthIndex, 2),
-      crisisDelta: safeDelta(winCur.crisisRiskScore, winPrev.crisisRiskScore, 2),
-      totalMentionsDelta: pctDelta(volCur.total, volPrev.total),
-      engagementDelta: safeDelta(winCur.engagementRate, winPrev.engagementRate, 2),
+      nssDelta: safeDelta(winCur.nss, prevM.nss, 1),
+      brandHealthDelta: safeDelta(winCur.brandHealthIndex, prevM.brandHealthIndex, 2),
+      crisisDelta: safeDelta(winCur.crisisRiskScore, prevM.crisisRiskScore, 2),
+      totalMentionsDelta: pctDelta(volCur.total, prevVol),
+      engagementDelta: safeDelta(winCur.engagementRate, prevM.engagementRate, 2),
     };
 
     // ---- SENTIMENT_BREAKDOWN ----
@@ -440,25 +453,25 @@ export async function GET(request: NextRequest) {
         // menciones vs el período anterior de igual duración. Basada en volumen
         // (no en engagement social) para que NO colapse a 0 en periodos
         // noticiosos, donde hay prensa/alcance pero pocos likes/comentarios.
-        velocity: formatVelocity(volCur.total, volPrev.total),
+        velocity: formatVelocity(volCur.total, prevVol),
       },
       // Tendencias vs período anterior, con palabra y distinguiendo
       // "estable" (cambio ≈ 0) de "sin base de comparación" (sin período previo).
       deltaDisplay: {
-        nss: formatDelta(winCur.nss, winPrev.nss, { kind: 'absolute', decimals: 1 }),
+        nss: formatDelta(winCur.nss, prevM.nss, { kind: 'absolute', decimals: 1 }),
         brandHealth: formatDelta(
           winCur.brandHealthIndex != null ? 1 + winCur.brandHealthIndex * 9 : null,
-          winPrev.brandHealthIndex != null ? 1 + winPrev.brandHealthIndex * 9 : null,
+          prevM.brandHealthIndex != null ? 1 + prevM.brandHealthIndex * 9 : null,
           { kind: 'absolute', decimals: 1, suffix: '' },
         ),
         crisis: formatDelta(
           winCur.crisisRiskScore != null ? winCur.crisisRiskScore * 100 : null,
-          winPrev.crisisRiskScore != null ? winPrev.crisisRiskScore * 100 : null,
+          prevM.crisisRiskScore != null ? prevM.crisisRiskScore * 100 : null,
           { kind: 'absolute', decimals: 0, suffix: ' pts', invert: true },
         ),
-        engagementRate: formatDelta(winCur.engagementRate, winPrev.engagementRate, { kind: 'absolute', decimals: 1, suffix: ' pts' }),
-        totalMentions: formatDelta(volCur.total, volPrev.total, { kind: 'percent', decimals: 0 }),
-        polarization: formatDelta(winCur.polarizationIndex, winPrev.polarizationIndex, { kind: 'absolute', decimals: 0, suffix: ' pts' }),
+        engagementRate: formatDelta(winCur.engagementRate, prevM.engagementRate, { kind: 'absolute', decimals: 1, suffix: ' pts' }),
+        totalMentions: formatDelta(volCur.total, prevVol, { kind: 'percent', decimals: 0 }),
+        polarization: formatDelta(winCur.polarizationIndex, prevM.polarizationIndex, { kind: 'absolute', decimals: 0, suffix: ' pts' }),
       },
     };
 
@@ -849,7 +862,7 @@ export async function GET(request: NextRequest) {
       const previous = evo
         .filter((e) => inRange(e.fullDate.slice(0, 10), prevStartYmd, prevEndYmd))
         .reduce((s, e) => s + e.count, 0);
-      if (previous === 0) {
+      if (previous === 0 || !prevBase.volume) {
         // Sin base de comparación: distinguimos "tópico no existía" (recent=0) de
         // "tópico apareció en este periodo" (recent>0). En ambos casos el delta
         // porcentual no es informativo — devolvemos null y la UI renderiza "—".
@@ -1537,6 +1550,8 @@ export async function GET(request: NextRequest) {
         endYmd,
         prevStartYmd,
         prevEndYmd,
+        // Si el periodo anterior sirve de base (días cubiertos de los del periodo).
+        prevBaseline: prevBase,
       },
       TIMELINE: TIMELINE.some((t) => t.totalMentions > 0) ? TIMELINE : null,
       CURRENT_METRICS,
