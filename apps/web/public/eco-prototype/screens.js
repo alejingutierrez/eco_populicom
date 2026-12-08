@@ -8698,6 +8698,103 @@ function ExecCompositeStrip({ composite, agencyCount }) {
 }
 
 // --------------------------------------------------------------------
+// Lente ciudadano (C3, dic-2026): la conversación en REDES del gabinete por
+// categoría ciudadana, debajo de Tabla y de Sala. Lo calcula el servidor
+// (`citizen` en /api/exec-overview, lib/exec/citizen-lens.ts) sobre la misma
+// ventana y el mismo alcance. Abre con el denominador porque «redes» no es
+// «la gente»: la mayor parte son páginas de medios e instituciones, y las
+// publicaciones de personas se cuentan aparte. No se muestran autores.
+// --------------------------------------------------------------------
+function CitizenLensBlock({ data }) {
+  const lens = data.citizen;
+  if (!lens) {
+    return (
+      <div className="card" style={{ padding: 'var(--sp-4)', color: 'var(--text-3)', fontSize: 'var(--fs-body-sm)' }}>
+        <span className="section-eyebrow" style={{ marginRight: 'var(--sp-2)' }}>Lente ciudadano</span>
+        Disponible en periodos de hasta {data.citizenMaxDays || 92} días.
+      </div>
+    );
+  }
+  const t = lens.totals;
+  const pages = t.social - t.people;
+  const groups = [
+    { k: 'servicio', title: 'Servicios y vida diaria', sub: 'lo que la gente recibe del gobierno' },
+    { k: 'gobierno', title: 'Gobierno y política', sub: 'la conversación sobre el gobierno mismo' },
+  ];
+  const cols = 'minmax(150px, 1.5fr) 96px 84px 96px 72px minmax(90px, 1fr) minmax(110px, 1.2fr) minmax(90px, 1fr)';
+  const heads = ['Tema', 'Publicaciones', 'Personas', 'Interacciones', 'Neto', 'Emoción', 'Municipios', 'Agencias'];
+  const hd = { fontSize: 'var(--fs-overline)', fontWeight: 500, color: 'var(--text-3)', textTransform: 'uppercase', fontFamily: 'var(--ff-mono)', letterSpacing: 'var(--tracking-overline)' };
+  const netColor = (v) => (v == null ? 'var(--text-3)' : v > 0 ? 'var(--pos)' : v < 0 ? 'var(--neg)' : 'var(--text-2)');
+  const netText = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(1)}`);
+  // Agencias sin recogida al día: el lente dice hasta cuándo hay datos de cada una.
+  const stale = (data.agencies || []).filter((a) => a.dataState !== 'ok');
+  return (
+    <div>
+      <div className="section-eyebrow" style={{ marginBottom: 'var(--sp-2)' }}>Lente ciudadano · conversación en redes por tema · {data.periodLabel}</div>
+      <div className="card">
+        <div className="card-bd" style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>
+          <b className="num" style={{ color: 'var(--text)' }}>{fmt(t.social)}</b> publicaciones en redes
+          {' · '}<b className="num" style={{ color: 'var(--text)' }}>{fmt(t.people)}</b> de personas
+          {' · '}<span className="num">{fmt(pages)}</span> de páginas (medios {fmt(t.byVoice.medio)}, instituciones {fmt(t.byVoice.institucion + t.byVoice.propia)}, otras {fmt(t.byVoice.pagina)})
+          {' · '}<span className="num">{fmt(t.interactions)}</span> interacciones
+          <div className="nx-muted" style={{ marginTop: 'var(--sp-1)' }}>
+            Sin notas de prensa. Una publicación que toca dos temas cuenta en los dos; la que está en dos agencias cuenta una vez{t.shared > 0 ? ` (${fmt(t.shared)} en este periodo)` : ''}. El neto se da con 8 publicaciones o más.
+            {stale.length > 0 && ` Sin datos al día: ${stale.map((a) => a.name + (a.lastMentionYmd ? ' (hasta ' + stDate(a.lastMentionYmd) + ')' : '')).join(', ')}.`}
+          </div>
+        </div>
+        {lens.categories.length === 0 && (
+          <div className="card-bd nx-muted" style={{ paddingTop: 0 }}>Sin publicaciones en redes en este periodo.</div>
+        )}
+        {groups.map((g) => {
+          const rows = lens.categories.filter((c) => c.kind === g.k);
+          if (rows.length === 0) return null;
+          return (
+            <div key={g.k} style={{ overflowX: 'auto', borderTop: '1px solid var(--hairline)' }}>
+              <div style={{ minWidth: 900 }}>
+                <div style={{ padding: '10px 20px 4px', fontSize: 'var(--fs-body-sm)' }}>
+                  <b>{g.title}</b> <span className="nx-muted">· {g.sub}</span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: cols, gap: 'var(--sp-3)', padding: '6px 20px', background: 'var(--canvas-2)' }}>
+                  {heads.map((h, i) => <span key={h} style={{ ...hd, textAlign: i >= 1 && i <= 4 ? 'right' : 'left' }}>{h}</span>)}
+                </div>
+                {rows.map((c, idx) => (
+                  <div key={c.key} className="row-hover" style={{ display: 'grid', gridTemplateColumns: cols, gap: 'var(--sp-3)', alignItems: 'baseline', padding: '9px 20px', borderTop: idx === 0 ? 'none' : '1px solid var(--hairline)', fontSize: 'var(--fs-body-sm)' }}>
+                    <span style={{ fontWeight: 600, color: 'var(--text)' }}>{c.name}</span>
+                    <span style={{ textAlign: 'right' }}>
+                      <span className="num" style={{ fontWeight: 600 }}>{fmt(c.n)}</span>
+                      {c.prevN != null && <div className="num nx-muted" style={{ fontSize: 'var(--fs-overline)' }}>antes {fmt(c.prevN)}</div>}
+                    </span>
+                    <span className="num" style={{ textAlign: 'right', color: c.people > 0 ? 'var(--text)' : 'var(--text-3)' }}>{fmt(c.people)}</span>
+                    <span className="num" style={{ textAlign: 'right' }}>{fmt(c.interactions)}</span>
+                    <span className="num" style={{ textAlign: 'right', fontWeight: 600, color: netColor(c.net) }} title={c.peopleNet != null ? `Entre personas: ${netText(c.peopleNet)}` : 'Entre personas: muestra insuficiente'}>{netText(c.net)}</span>
+                    <span style={{ color: 'var(--text-2)' }}>{c.emotion ? c.emotion.name : '—'}</span>
+                    <span style={{ color: 'var(--text-2)' }}>{c.municipalities.length ? c.municipalities.map((m) => m.name).join(', ') : '—'}</span>
+                    <span className="mono" style={{ fontSize: 'var(--fs-overline)', color: 'var(--text-2)' }}>{c.agencies.map((a) => `${a.label} ${fmt(a.n)}`).join(' · ')}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+        {lens.comebacks.length > 0 && (
+          <div className="card-bd" style={{ borderTop: '1px solid var(--hairline)' }}>
+            <div className="section-eyebrow" style={{ marginBottom: 'var(--sp-15)' }}>Temas que regresaron en los últimos 30 días</div>
+            <ul className="nx-back">
+              {lens.comebacks.map((b) => (
+                <li key={b.agencySlug + b.name + b.day} style={{ fontSize: 'var(--fs-body-sm)', padding: 'var(--sp-1) var(--sp-2)' }}>
+                  <span className="mono nx-muted" style={{ fontSize: 'var(--fs-overline)', marginRight: 'var(--sp-2)' }}>{b.agencyLabel}</span>
+                  <b>{b.name}</b> <span className="nx-muted">· volvió el {stDate(b.day)} tras {b.silenceDays} días sin menciones{b.times > 1 ? ` · ${b.times}.ª vez` : ''}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// --------------------------------------------------------------------
 // TablaScreen — ranking de salud digital (BHI desc)
 // --------------------------------------------------------------------
 function TablaScreen({ period }) {
@@ -8817,6 +8914,8 @@ function TablaScreen({ period }) {
                 </div>
               </div>
             </div>
+
+            <CitizenLensBlock data={data} />
           </div>
         );
       })()}
@@ -8907,6 +9006,8 @@ function SalaScreen({ period }) {
                 </div>
               </div>
             </div>
+
+            <CitizenLensBlock data={data} />
           </div>
         );
       })()}

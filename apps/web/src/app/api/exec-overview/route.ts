@@ -24,6 +24,7 @@ import { requirePageAccess } from '@/lib/auth/require-admin';
 import { log } from '@/lib/log';
 import { consume, clientKey } from '@/lib/rate-limit';
 import { universeOptsForSlug } from '@/lib/mentions/universe-config';
+import { loadCitizenLens, LENS_MAX_DAYS, type CitizenLens } from '@/lib/exec/citizen-lens';
 
 export const dynamic = 'force-dynamic';
 
@@ -171,6 +172,13 @@ interface ExecOverviewResponse {
   composite: CompositeRow;
   crisisFeed: CrisisFeedItem[];
   topicWaves: TopicWave[];
+  /**
+   * Lente ciudadano (C3): la conversación en redes por categoría, sobre la
+   * MISMA ventana y el MISMO alcance. `null` si la ventana pasa de
+   * LENS_MAX_DAYS o si su carga falló: el gabinete no depende de él.
+   */
+  citizen: CitizenLens | null;
+  citizenMaxDays: number;
 }
 
 /** Banda de crisis → severidad (misma tabla que /api/alerts/history). */
@@ -287,6 +295,22 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     );
     const sourceById = new Map(sourceRes.rows.map((r) => [r.id, r]));
     const nowMs = Date.now();
+
+    // Lente ciudadano, en paralelo con las métricas. Se limita a ventanas
+    // cortas (trae una fila por publicación) y un fallo suyo no tumba el gabinete.
+    const windowDays = Math.round((Date.parse(`${endYmd}T00:00:00Z`) - Date.parse(`${startYmd}T00:00:00Z`)) / 86400000) + 1;
+    const citizenPromise: Promise<CitizenLens | null> = windowDays > LENS_MAX_DAYS
+      ? Promise.resolve(null)
+      : loadCitizenLens(
+          pool,
+          active.map((a) => ({ id: a.id, slug: a.slug, name: nameById.get(a.id) ?? null })),
+          { startYmd, endYmd, prevStartYmd, prevEndYmd },
+          (slug) => universeOptsForSlug(slug),
+          ymdInTimeZone(new Date(), TZ),
+        ).catch((err) => {
+          log.error('exec-overview', 'citizen lens failed', { msg: (err as Error).message });
+          return null;
+        });
 
     // Por agencia: métricas de la ventana actual + previa + reporte de tópicos.
     const perAgency = await Promise.all(
@@ -537,6 +561,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       composite,
       crisisFeed,
       topicWaves,
+      citizen: await citizenPromise,
+      citizenMaxDays: LENS_MAX_DAYS,
     };
 
     const res = NextResponse.json(response);
