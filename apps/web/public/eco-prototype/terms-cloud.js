@@ -284,7 +284,9 @@ function TermsCloud({ filters, period, agency, onToggleTerm, selected, limit }) 
             ? (mode === 'distinctive'
                 ? (state.data.refMode === 'siblings'
                     ? 'Lo que distingue a esta selección del resto del período'
-                    : `Lo que distingue este período de los ${state.data.refDays} días anteriores`)
+                    : state.data.refDays > 0
+                      ? `Lo que distingue este período de los ${state.data.refDays} días anteriores${state.data.refDaysNominal > state.data.refDays ? ' (desde que hay datos de la agencia)' : ''}`
+                      : 'Los términos más característicos del período · no hay datos anteriores con qué compararlo')
                 : 'Los términos más frecuentes del período')
             : 'Cargando…'}
           {nNew > 0 && <> · <strong style={{ color: 'var(--info)' }}>{nNew} nuevo{nNew === 1 ? '' : 's'}</strong></>}

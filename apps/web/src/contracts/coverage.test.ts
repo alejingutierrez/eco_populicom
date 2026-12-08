@@ -4,7 +4,7 @@
  * (19-oct-2026): el Diario del 18 contó 271 menciones de 382 porque la
  * ventana incluía días sin cargar.
  */
-import { coverageFromRow, reportWindowNow, closedWindowYmdInTZ } from '@eco/shared';
+import { coverageFromRow, reportWindowNow, closedWindowYmdInTZ, prevWindowBaseline, resolveWindow } from '@eco/shared';
 
 const DF_ROW = {
   brandwatch_project_id: null,
@@ -55,5 +55,49 @@ describe('reportWindowNow', () => {
   test('un corte en el futuro (reloj adelantado) no mueve la ventana más allá de ahora', () => {
     const future = coverageFromRow({ ...DF_ROW, last_published_at: '2026-10-25T00:00:00.000Z' });
     expect(reportWindowNow(future, now)).toEqual(now);
+  });
+});
+
+// Auditoría 30 contra 90 días (8-dic-2026). DF se recoge desde el 15-jul: a 90
+// días el periodo anterior (12-jun → 9-sep) solo tenía 57 días con datos y el
+// tablero pintaba +349 % de volumen, +75 puntos de riesgo y −31.2 de neto.
+describe('prevWindowBaseline', () => {
+  const DF = { startYmd: '2026-07-15' };
+
+  test('DF a 90 días: el anterior 12-jun → 9-sep no está entero en la cobertura → sin base', () => {
+    const b = prevWindowBaseline(DF, '2026-06-12', '2026-09-09');
+    expect(b).toEqual({ days: 90, coveredDays: 57, volume: false, sentiment: false });
+  });
+
+  test('DF a 30 días: el anterior 10-oct → 8-nov está entero → con base', () => {
+    const b = prevWindowBaseline(DF, '2026-10-10', '2026-11-08');
+    expect(b).toEqual({ days: 30, coveredDays: 30, volume: true, sentiment: true });
+  });
+
+  test('son los periodos anteriores que da resolveWindow el 8-dic', () => {
+    const now = new Date('2026-12-08T17:33:00Z');
+    const w90 = resolveWindow({ period: '3M', now })!;
+    const w30 = resolveWindow({ period: '30D', now })!;
+    expect([w90.prevStartYmd, w90.prevEndYmd]).toEqual(['2026-06-12', '2026-09-09']);
+    expect([w30.prevStartYmd, w30.prevEndYmd]).toEqual(['2026-10-10', '2026-11-08']);
+  });
+
+  test('el anterior empieza justo el primer día de cobertura → con base; un día antes → sin base', () => {
+    expect(prevWindowBaseline(DF, '2026-07-15', '2026-07-21').volume).toBe(true);
+    expect(prevWindowBaseline(DF, '2026-07-14', '2026-07-20')).toMatchObject({ coveredDays: 6, volume: false });
+  });
+
+  test('el anterior entero antes de la cobertura: 0 días cubiertos', () => {
+    expect(prevWindowBaseline(DF, '2026-01-01', '2026-06-30')).toMatchObject({ coveredDays: 0, volume: false, sentiment: false });
+  });
+
+  test('cubierto pero cruza el quiebre de serie del 20-abr: volumen sí, sentimiento no', () => {
+    const ddec = { startYmd: '2025-01-03' };
+    expect(prevWindowBaseline(ddec, '2026-04-10', '2026-05-09')).toMatchObject({ volume: true, sentiment: false });
+    expect(prevWindowBaseline(ddec, '2026-04-20', '2026-05-19')).toMatchObject({ volume: true, sentiment: true });
+  });
+
+  test('agencia sin menciones (sin cobertura): sin base de nada', () => {
+    expect(prevWindowBaseline({ startYmd: null }, '2026-10-10', '2026-11-08')).toMatchObject({ volume: false, sentiment: false });
   });
 });

@@ -31,6 +31,7 @@
 
 import type { PgClientLike } from './aggregations/sentiment-report';
 import { loadAgencyCoverage } from './coverage';
+import { SENTIMENT_SERIES_START } from './dates';
 import { universeFilterSql, type UniverseOptions } from './universe';
 
 // ============================================================
@@ -111,12 +112,6 @@ export const HISTORY_DAYS = 90;
 /** Días de la historia corta: «lo usual» reciente, la velocidad de crisis, el z de volumen y el de engagement. */
 const SHORT_HISTORY_DAYS = 30;
 
-/**
- * Quiebre de serie del sentimiento (calibración NLP del 19-abr-2026: DDEC pasó
- * de 54% a 6% de positivas). La referencia larga de «lo usual» no lo cruza.
- */
-export const SENTIMENT_SERIES_START = '2026-04-20';
-
 /** Puntos de % de negativas en que los últimos 30 días superan la referencia larga para dejar de ser «lo usual» (V5.3). */
 const USUAL_SHIFT_SHARE = 0.05;
 
@@ -178,6 +173,49 @@ export function longUsualNegShare(history: HistoricalSnapshot[]): number | null 
     negatives += (w * h.negativeCount) / h.totalMentions;
   }
   return weight > 0 ? negatives / weight : null;
+}
+
+/** «Lo usual» contra lo que se mide el riesgo de crisis de una ventana. */
+export interface CrisisBaseline {
+  /** Proporción de negativas de lo usual (0–1), sin redondear. */
+  negShare: number;
+  /** 'corta': los hasta 30 días previos. 'larga': la referencia de hasta 90 (V5.3). */
+  kind: 'corta' | 'larga';
+  /** Primer y último día (YYYY-MM-DD) de los snapshots que forman la base. */
+  fromYmd: string;
+  toYmd: string;
+  /** Snapshots (días) que forman la base. */
+  days: number;
+}
+
+/**
+ * Qué «lo usual» usa `calculateMetrics` para el riesgo de crisis, y de qué
+ * días sale. Es la MISMA decisión de V5.3 (no una copia: `calculateMetrics`
+ * llama a esta función), expuesta para poder rotularla. Sin rótulo, DF pasaba
+ * de 0.291 Elevado a 30 días a 0.958 Crisis a 90 (8-dic-2026) sin que se viera
+ * que la primera se medía contra 44.1 % de negativas (referencia larga) y la
+ * segunda contra 24.2 % (los 30 días previos, de antes de su crisis).
+ * `history` va del día más reciente al más antiguo. null con menos de 7 días.
+ */
+export function crisisBaselineOf(history: HistoricalSnapshot[]): CrisisBaseline | null {
+  const short = history.slice(0, SHORT_HISTORY_DAYS);
+  const histMentions = sum(short.map((h) => h.totalMentions));
+  const histNegatives = sum(short.map((h) => h.negativeCount));
+  const recentNegShare = short.length >= 7 && histMentions > 0 ? histNegatives / histMentions : null;
+  if (recentNegShare == null) return null;
+  const longNegShare = longUsualNegShare(history);
+  const useLong = longNegShare != null && recentNegShare - longNegShare > USUAL_SHIFT_SHARE;
+  const days = useLong
+    ? history.slice(0, HISTORY_DAYS).filter((h) => ymdOf(h.date) >= SENTIMENT_SERIES_START)
+    : short;
+  const ymds = days.map((h) => ymdOf(h.date)).sort();
+  return {
+    negShare: useLong ? (longNegShare as number) : recentNegShare,
+    kind: useLong ? 'larga' : 'corta',
+    fromYmd: ymds[0],
+    toYmd: ymds[ymds.length - 1],
+    days: days.length,
+  };
 }
 
 // ============================================================
@@ -367,14 +405,7 @@ export function calculateMetrics(
   // Las bandas no cambian: NORMAL <0.25 · ELEVADO <0.40 · ALERTA <0.60 · CRISIS.
   const negShare = negativeCount / totalMentions;
   const crisisHistory = history.slice(0, SHORT_HISTORY_DAYS);
-  const histMentions = sum(crisisHistory.map((h) => h.totalMentions));
-  const histNegatives = sum(crisisHistory.map((h) => h.negativeCount));
-  const recentNegShare = crisisHistory.length >= 7 && histMentions > 0 ? histNegatives / histMentions : null;
-  const longNegShare = longUsualNegShare(history);
-  const baselineNegShare =
-    recentNegShare != null && longNegShare != null && recentNegShare - longNegShare > USUAL_SHIFT_SHARE
-      ? longNegShare
-      : recentNegShare;
+  const baselineNegShare = crisisBaselineOf(history)?.negShare ?? null;
   const severityAbs = Math.min(negShare / 0.7, 1.0);
   const severityRel = baselineNegShare != null ? clamp01((negShare - baselineNegShare) / 0.25) : 0;
   const crisisSeverity = baselineNegShare != null ? 0.5 * severityAbs + 0.5 * severityRel : severityAbs;
@@ -558,6 +589,8 @@ export interface WindowMetrics extends ComputedMetrics {
   /** engagement_score promedio por mención del periodo, o null si no hay menciones.
    *  Es el insumo de `formatVelocity` (cambio % vs la misma medida del período previo). */
   engagementPerMention: number | null;
+  /** «Lo usual» contra lo que se midió el riesgo de crisis (null sin historia suficiente). */
+  crisisBaseline: CrisisBaseline | null;
   /** true cuando la ventana tiene menciones pero menos de MIN_WINDOW_MENTIONS:
    *  los índices vienen en null («muestra insuficiente»), los totales no. */
   lowSample: boolean;
@@ -593,6 +626,7 @@ export async function loadMetricsForWindow(
   return {
     ...metrics,
     lowSample,
+    crisisBaseline: crisisBaselineOf(history),
     totals: {
       total: agg.totalMentions,
       positive: agg.positiveCount,

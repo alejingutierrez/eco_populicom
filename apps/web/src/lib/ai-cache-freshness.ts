@@ -20,7 +20,7 @@
  * no tiene texto) está vieja en cuanto llegó algo y el total vivo ya alcanza
  * el mínimo (DF 19-oct: 81 menciones, 74 llegadas después).
  */
-import { COMPOSER_VERSION, type PgClientLike } from '@eco/shared';
+import { COMPOSER_VERSION, universeFilterSql, type PgClientLike, type UniverseOptions } from '@eco/shared';
 
 /** Mínimo de menciones con el que eco-ai-tasks / las rutas generan texto. */
 export const AI_MIN_MENTIONS = 10;
@@ -45,7 +45,11 @@ export interface WindowFreshness {
  */
 export async function loadWindowFreshness(
   pool: PgClientLike,
-  opts: { agencyId: string; startYmd: string; endYmd: string; generatedAt: Date; topicId?: number },
+  opts: {
+    agencyId: string; startYmd: string; endYmd: string; generatedAt: Date; topicId?: number;
+    /** Universo de la agencia (UNIVERSE_STRICT_AGENCIES). Sin él, el histórico: el mismo SQL de antes. */
+    universe?: UniverseOptions;
+  },
 ): Promise<WindowFreshness> {
   const params: unknown[] = [opts.agencyId, opts.startYmd, opts.endYmd, opts.generatedAt.toISOString()];
   let topicFilter = '';
@@ -62,8 +66,7 @@ export async function loadWindowFreshness(
             COUNT(*) FILTER (WHERE m.ingested_at > $4::timestamptz)::int AS newer
        FROM mentions m
       WHERE m.agency_id = $1
-        AND m.is_duplicate = false
-        AND (m.nlp_pertinence IS NULL OR m.nlp_pertinence <> 'baja')
+        ${universeFilterSql(opts.universe, 'm.')}
         AND m.published_at >= ($2::date::timestamp AT TIME ZONE 'America/Puerto_Rico')
         AND m.published_at <  (($3::date + 1)::timestamp AT TIME ZONE 'America/Puerto_Rico')${topicFilter}`,
     params,

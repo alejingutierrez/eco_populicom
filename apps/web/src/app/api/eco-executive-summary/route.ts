@@ -52,6 +52,8 @@ import {
   EXECUTIVE_SUMMARY_TOOL_SCHEMA,
   buildExecutiveSummaryPrompt,
   coerceBulletList,
+  universeFilterSql,
+  type UniverseOptions,
   type PgClientLike,
   type ExecutiveSummaryAggregates,
   type ExecutiveSummaryMentionSample,
@@ -67,6 +69,7 @@ import {
   expectedComposerVersion, isComposerVersionStale, composedByWriter,
 } from '@/lib/ai-cache-freshness';
 import { consume, clientKey } from '@/lib/rate-limit';
+import { universeOptsForSlug } from '@/lib/mentions/universe-config';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -152,6 +155,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'Agency not found' }, { status: 404 });
   }
 
+  // Universo de la agencia (UNIVERSE_STRICT_AGENCIES; vacío = histórico). La
+  // ruta no lo pasaba: hoy da lo mismo (8-dic-2026, DF: 1,501 = 1,501 a 30 días
+  // y 7,252 = 7,252 a 90), pero el día que se encienda la bandera el resumen
+  // contaría otro universo que el tablero.
+  const uopts = universeOptsForSlug(agencyRow.slug);
+
   // Fila vieja que se está regenerando: respaldo si la regeneración falla.
   let staleRow: { payload: ExecutiveSummaryOutput; generatedAt: Date } | null = null;
   const regenKey = `exec-summary:${agencyId}:${startYmd}:${endYmd}`;
@@ -194,7 +203,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         composerExpected,
       );
       const outdated = versionStale || isAiCacheOutdated(
-        await loadWindowFreshness(pool as unknown as PgClientLike, { agencyId, startYmd, endYmd, generatedAt }),
+        await loadWindowFreshness(pool as unknown as PgClientLike, { agencyId, startYmd, endYmd, generatedAt, universe: uopts }),
       );
       if (!outdated) {
         const res = NextResponse.json({
@@ -217,8 +226,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     // ---- Cache miss: construir contexto y generar ----------------------
     const client = pool as unknown as PgClientLike;
     const [report, winCur] = await Promise.all([
-      buildSentimentReport(client, agencyId, startYmd, endYmd, prevStartYmd, prevEndYmd),
-      loadMetricsForWindow(client, agencyId, startYmd, endYmd),
+      buildSentimentReport(client, agencyId, startYmd, endYmd, prevStartYmd, prevEndYmd, uopts),
+      loadMetricsForWindow(client, agencyId, startYmd, endYmd, uopts),
     ]);
 
     // Sin señal suficiente no vale gastar LLM: el SPA se queda con el
@@ -248,10 +257,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     );
 
     const [samples, municipalities, authors, halves] = await Promise.all([
-      loadSamples(pool, agencyId, sinceIso, untilIso),
-      loadTopMunicipalities(pool, agencyId, sinceIso, untilIso),
-      loadTopAuthors(pool, agencyId, sinceIso, untilIso),
-      loadTopicHalves(pool, agencyId, sinceIso, untilIso),
+      loadSamples(pool, agencyId, sinceIso, untilIso, uopts),
+      loadTopMunicipalities(pool, agencyId, sinceIso, untilIso, uopts),
+      loadTopAuthors(pool, agencyId, sinceIso, untilIso, uopts),
+      loadTopicHalves(pool, agencyId, sinceIso, untilIso, uopts),
     ]);
 
     const composerArgs = {
@@ -510,6 +519,7 @@ async function loadSamples(
   agencyId: string,
   sinceIso: string,
   untilIso: string,
+  uopts?: UniverseOptions,
 ): Promise<SampleRow[]> {
   const out: SampleRow[] = [];
   const seen = new Set<string>();
@@ -528,8 +538,7 @@ async function loadSamples(
                 m.published_at
            FROM mentions m
           WHERE m.agency_id = $1
-            AND m.is_duplicate = false
-            AND (m.nlp_pertinence IS NULL OR m.nlp_pertinence <> 'baja')
+            ${universeFilterSql(uopts, 'm.')}
             AND m.published_at >= $2 AND m.published_at <= $3
             AND COALESCE(m.nlp_sentiment, m.bw_sentiment) IN ($4, $5)
        ),
@@ -583,6 +592,7 @@ async function loadTopicHalves(
   agencyId: string,
   sinceIso: string,
   untilIso: string,
+  uopts?: UniverseOptions,
 ): Promise<Map<string, number>> {
   const midIso = new Date(
     (new Date(sinceIso).getTime() + new Date(untilIso).getTime()) / 2,
@@ -597,8 +607,7 @@ async function loadTopicHalves(
                 LIMIT 1) AS topic_id
          FROM mentions m
         WHERE m.agency_id = $1
-          AND m.is_duplicate = false
-          AND (m.nlp_pertinence IS NULL OR m.nlp_pertinence <> 'baja')
+          ${universeFilterSql(uopts, 'm.')}
           AND m.published_at >= $2 AND m.published_at <= $3
      )
      SELECT t.name AS name,
@@ -624,6 +633,7 @@ async function loadTopMunicipalities(
   agencyId: string,
   sinceIso: string,
   untilIso: string,
+  uopts?: UniverseOptions,
 ): Promise<Array<{ name: string; count: number }>> {
   const res = await pool.query<{ name: string; count: number | string }>(
     `SELECT mu.name AS name, COUNT(*)::int AS count
@@ -631,8 +641,7 @@ async function loadTopMunicipalities(
        JOIN mention_municipalities mm ON mm.mention_id = m.id
        JOIN municipalities mu ON mu.id = mm.municipality_id
       WHERE m.agency_id = $1
-        AND m.is_duplicate = false
-        AND (m.nlp_pertinence IS NULL OR m.nlp_pertinence <> 'baja')
+        ${universeFilterSql(uopts, 'm.')}
         AND m.published_at >= $2 AND m.published_at <= $3
       GROUP BY mu.name
       ORDER BY count DESC
@@ -647,6 +656,7 @@ async function loadTopAuthors(
   agencyId: string,
   sinceIso: string,
   untilIso: string,
+  uopts?: UniverseOptions,
 ): Promise<Array<{ name: string; mentions: number; reach: number }>> {
   const res = await pool.query<{ name: string; mentions: number | string; reach: number | string }>(
     `SELECT m.author AS name,
@@ -654,8 +664,7 @@ async function loadTopAuthors(
             COALESCE(SUM(m.reach_estimate), 0)::bigint AS reach
        FROM mentions m
       WHERE m.agency_id = $1
-        AND m.is_duplicate = false
-        AND (m.nlp_pertinence IS NULL OR m.nlp_pertinence <> 'baja')
+        ${universeFilterSql(uopts, 'm.')}
         AND m.published_at >= $2 AND m.published_at <= $3
         AND m.author IS NOT NULL AND m.author <> ''
       GROUP BY m.author

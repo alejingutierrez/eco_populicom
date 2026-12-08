@@ -60,6 +60,14 @@ export function dowInTimeZone(utc: Date, timeZone: string): number {
   return DOW_INDEX[wd] ?? -1;
 }
 
+/**
+ * Quiebre de serie del sentimiento (calibración NLP del 19-abr-2026: DDEC pasó
+ * de 54% a 6% de positivas). La referencia larga de «lo usual» no lo cruza, y
+ * un periodo anterior que lo cruza no sirve de base para neto, salud ni riesgo.
+ * Vive aquí (y no en metrics.ts) para que coverage.ts lo use sin ciclo.
+ */
+export const SENTIMENT_SERIES_START = '2026-04-20';
+
 export interface ClosedWindow {
   /** Inicio inclusive de la ventana actual (YYYY-MM-DD en TZ). */
   startYmd: string;

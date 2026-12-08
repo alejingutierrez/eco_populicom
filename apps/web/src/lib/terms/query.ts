@@ -22,6 +22,28 @@ type Row = {
   first_seen: string | null;
 };
 
+/**
+ * Días de la referencia de la nube («¿qué es nuevo?»): la ventana anterior al
+ * inicio del periodo, de 3x su longitud, acotada a [30, 180] días para que un
+ * periodo de 1D no compare contra 3 días de ruido ni uno de 1A contra una
+ * década; y recortada al inicio de la cobertura de la agencia.
+ *
+ * Sin el recorte, DF a 90 días (8-dic-2026) decía «los 180 días anteriores»
+ * y solo 57 tenían datos: 1,615 menciones de referencia, el 22 % de las 7,252
+ * del periodo. `effective` es lo que se consulta y se rotula; 0 = la agencia
+ * no tiene datos antes del periodo y no hay contra qué comparar.
+ */
+export function refWindowDays(
+  days: number,
+  startYmd: string,
+  coverageStartYmd?: string | null,
+): { nominal: number; effective: number } {
+  const nominal = Math.min(180, Math.max(30, days * 3));
+  if (!coverageStartYmd) return { nominal, effective: nominal };
+  const covered = Math.round((Date.parse(`${startYmd}T00:00:00Z`) - Date.parse(`${coverageStartYmd}T00:00:00Z`)) / 86400000);
+  return { nominal, effective: Math.max(0, Math.min(nominal, covered)) };
+}
+
 /** ¿Existe el índice invertido? Determina la ruta rápida vs. la de respaldo. */
 export async function hasTermsTable(pool: ReturnType<typeof getPool>): Promise<boolean> {
   try {
@@ -51,6 +73,8 @@ export async function queryTerms(
     fast: boolean;
     /** Universo de la agencia (WP-9a); vacío = histórico. */
     universe?: UniverseOptions;
+    /** Inicio de la cobertura continua (@eco/shared/coverage): recorta la referencia. */
+    coverageStartYmd?: string | null;
   },
 ) {
   const { searchParams, w, agencyId, agencySlug, mode, limit, fast, universe } = args;
@@ -140,14 +164,14 @@ export async function queryTerms(
   // (`::timestamptz`, `::int`) para que Postgres no tenga que adivinarlo.
   const windowScope = `m.published_at >= ${sinceP}::timestamptz AND m.published_at < ${untilP}::timestamptz`;
   // Referencia: la ventana inmediatamente anterior AL INICIO de la ventana (no a
-  // NOW()), de 3x la longitud, acotada a [30, 180] días para que un periodo de
-  // 1D no compare contra 3 días de ruido ni un periodo de 1A contra una década.
+  // NOW()), de 3x la longitud, acotada a [30, 180] días y recortada a la
+  // cobertura de la agencia (refWindowDays).
   //
   // El parámetro se registra SOLO en modo 'prev'. Antes se registraba siempre,
   // así que en modo 'siblings' (cuando hay filtro de contenido) quedaba un $N
   // declarado en la lista de valores pero ausente del texto de la query, y
   // Postgres no puede inferir su tipo → segundo fallo, en la otra rama.
-  const refDays = Math.min(180, Math.max(30, days * 3));
+  const { nominal: refDaysNominal, effective: refDays } = refWindowDays(days, w.startYmd, args.coverageStartYmd);
   const windowRefPrev = refMode === 'prev'
     ? `m.published_at >= ${sinceP}::timestamptz - (${P(refDays)}::int * INTERVAL '1 day')
                           AND m.published_at < ${sinceP}::timestamptz`
@@ -284,10 +308,11 @@ SELECT st.term,
       polarity,
       // Novedad: no existía en la ventana de referencia. Es la señal más útil
       // para el cliente ("¿qué apareció esta semana?").
-      isNew: refMode === 'prev' && Number(r.ref_df) === 0,
+      // Sin días de referencia no hay «antes»: nada es nuevo.
+      isNew: refMode === 'prev' && refDays > 0 && Number(r.ref_df) === 0,
       firstSeen: r.first_seen,
     };
   });
 
-  return { terms, refMode, refDays };
+  return { terms, refMode, refDays, refDaysNominal };
 }

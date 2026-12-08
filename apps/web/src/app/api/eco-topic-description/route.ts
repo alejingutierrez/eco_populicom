@@ -40,6 +40,7 @@ import { and, eq, desc } from 'drizzle-orm';
 import {
   dashboardPresetWindowYmdInTZ,
   ymdInTimeZone,
+  PERIOD_DAYS,
   TOPIC_DESCRIPTION_SYSTEM_PROMPT,
   type PgClientLike,
   buildTopicDescriptionPrompt,
@@ -71,10 +72,8 @@ const FALLBACK_MODEL = process.env.BEDROCK_FALLBACK_MODEL_ID ?? 'us.anthropic.cl
  */
 const PRIMARY_UNIVERSE_TAG = '+primary';
 
-const PERIOD_DAYS: Record<string, number> = {
-  'HOY': 1, '1D': 1, '5D': 5, '7D': 7, '30D': 30, '90D': 90,
-  '1M': 30, '3M': 90, '6M': 180, '1A': 365, 'Max': 730,
-};
+// PERIOD_DAYS: el mapa canónico de @eco/shared (dates.ts). A la copia local
+// le faltaba '2M' y devolvía 400 con ese chip.
 
 let bedrock: BedrockRuntimeClient | null = null;
 function getBedrock(): BedrockRuntimeClient {

@@ -36,6 +36,30 @@ describe('buildComposition', () => {
   });
 });
 
+describe('buildComposition con periodo anterior fuera de la cobertura', () => {
+  // DF a 90 días (8-dic-2026): 7,252 menciones contra 1,615 de un anterior con 57 de 90 días cubiertos.
+  const cs = { comments: 100, total: 7252, pct: (100 / 7252) * 100 };
+  const csPrev = { comments: 40, total: 1615, pct: (40 / 1615) * 100 };
+  const totals = { cur: t(4500, 2400, 352), prev: t(600, 900, 115) };
+
+  test('sin base entera: ni porcentaje ni puntos, y los conteos reales siguen ahí', () => {
+    const c = buildComposition(cs, csPrev, totals, {}, undefined, { days: 90, coveredDays: 57, volume: false, sentiment: false });
+    expect(c.deltas.total).toMatchObject({ prev: 1615, cur: 7252, pct: null, partialBase: true });
+    expect(c.deltas.negative).toMatchObject({ pct: null, partialBase: true });
+    expect(c.commentShare.deltaPts).toBeNull();
+    expect(c.prevBaseline).toMatchObject({ coveredDays: 57, volume: false });
+  });
+
+  test('con base entera (o sin guarda): el +349 % de antes solo sale si la base vale', () => {
+    const full = buildComposition(cs, csPrev, totals, {}, undefined, { days: 90, coveredDays: 90, volume: true, sentiment: true });
+    expect(Math.round(full.deltas.total.pct as number)).toBe(349);
+    expect(full.deltas.total.partialBase).toBeUndefined();
+    const legacy = buildComposition(cs, csPrev, totals, {});
+    expect(legacy.deltas.total).toEqual(full.deltas.total);
+    expect(legacy.prevBaseline).toBeUndefined();
+  });
+});
+
 describe('toKindCounts', () => {
   test('suma por tipo y un tipo desconocido solo entra al total', () => {
     const k = toKindCounts([

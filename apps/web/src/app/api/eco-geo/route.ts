@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@eco/database';
 import { mentions, municipalities, mentionMunicipalities } from '@eco/database';
 import { sql, eq, and, gte, lte, count } from 'drizzle-orm';
-import { dashboardPresetWindowYmdInTZ, sourceMatchTerms } from '@eco/shared';
+import { dashboardPresetWindowYmdInTZ, sourceMatchTerms, PERIOD_DAYS } from '@eco/shared';
 import { resolveAgencyId } from '@/lib/agency';
 import { universeOptsForAgencyId, strictUniverseCond } from '@/lib/mentions/universe-config';
 import { log } from '@/lib/log';
@@ -11,12 +11,8 @@ export const dynamic = 'force-dynamic';
 
 const TZ = 'America/Puerto_Rico';
 
-// Mismo mapa de períodos que /api/eco-data, para que la ventana coincida.
-const PERIOD_DAYS: Record<string, number> = {
-  'HOY': 1, '1D': 1, '5D': 5, '7D': 7, '30D': 30, '90D': 90,
-  '1M': 30, '2M': 60, '3M': 90, '6M': 180, '1A': 365, 'Max': 730,
-  '24h': 1, '7d': 7, '30d': 30, '90d': 90,
-};
+// PERIOD_DAYS: el mapa canónico de @eco/shared (dates.ts), el mismo de
+// /api/eco-data, para que la ventana coincida.
 
 const SLUG = /^[a-z0-9][a-z0-9\-]{0,60}$/;
 

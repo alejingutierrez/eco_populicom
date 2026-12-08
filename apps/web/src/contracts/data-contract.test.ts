@@ -171,7 +171,7 @@ describe('tripwire — predicados de universo por endpoint', () => {
     { file: 'apps/web/src/app/api/eco-topic-description/route.ts', rawDup: 1, rawPert: 1, drzDup: 0, drzPert: 0 },
     // Frescura de los textos IA cacheados (oct-2026): menciones de la ventana
     // que llegaron después de generar el texto, sobre el universo pertinente.
-    { file: 'apps/web/src/lib/ai-cache-freshness.ts', rawDup: 1, rawPert: 1, drzDup: 0, drzPert: 0 },
+    { file: 'apps/web/src/lib/ai-cache-freshness.ts', rawDup: 0, rawPert: 0, drzDup: 0, drzPert: 0 },
     // Vista ejecutiva (oct-2026): conteo de la ventana previa por tópico para
     // el delta de las olas del Radar (antes volumeDelta: 0 fijo).
     // WP-9a: el predicado lo arma universeFilterSql con el universo de CADA agencia.
@@ -180,7 +180,7 @@ describe('tripwire — predicados de universo por endpoint', () => {
     // Resumen ejecutivo por periodo (ago-2026): 4 queries de contexto para el
     // prompt — muestras, municipios, autores y crecimiento por tópico. Todas
     // sobre el universo pertinente, igual que el resto del producto.
-    { file: 'apps/web/src/app/api/eco-executive-summary/route.ts', rawDup: 4, rawPert: 4, drzDup: 0, drzPert: 0 },
+    { file: 'apps/web/src/app/api/eco-executive-summary/route.ts', rawDup: 0, rawPert: 0, drzDup: 0, drzPert: 0 },
     // Nube de palabras: un solo `baseConds` compartido por el scope y por la
     // referencia, así que los predicados aparecen una vez. El SQL vive en
     // lib/terms/query.ts (queryTerms); la ruta solo llama.
@@ -259,6 +259,12 @@ describe('tripwire — predicados de universo por endpoint', () => {
     { file: 'apps/web/src/lib/narrative/propagation-query.ts', needle: 'universeFilterSql(opts', expected: 1 },
     // Rutas con Drizzle: la rama estricta sale de strictUniverseCond (universe-config.ts).
     { file: 'apps/web/src/app/api/eco-geo/route.ts', needle: 'strictUniverseCond(', expected: 1 },
+    // Dic-2026 (auditoría 30 contra 90 días): el resumen ejecutivo y la frescura
+    // del caché llevaban el universo histórico escrito a mano y no leían la bandera.
+    { file: 'apps/web/src/app/api/eco-executive-summary/route.ts', needle: "universeFilterSql(uopts, 'm.')", expected: 4 },
+    { file: 'apps/web/src/app/api/eco-executive-summary/route.ts', needle: 'prevStartYmd, prevEndYmd, uopts)', expected: 1 },
+    { file: 'apps/web/src/app/api/eco-executive-summary/route.ts', needle: 'startYmd, endYmd, uopts)', expected: 1 },
+    { file: 'apps/web/src/lib/ai-cache-freshness.ts', needle: "universeFilterSql(opts.universe, 'm.')", expected: 1 },
     // Detalle de narrativas: solo suman el fragmento estricto (hoy no filtran pertinencia).
     { file: 'apps/web/src/app/api/narrative/route.ts', needle: '${pertSql}', expected: 2 },
     { file: 'apps/web/src/app/api/narrative/[id]/route.ts', needle: '${pertSql}', expected: 5 },
@@ -501,6 +507,23 @@ describe('tripwire — tokens de período del SPA vs mapa canónico', () => {
     const entries: Record<string, number> = {};
     for (const [, k, v] of m![1].matchAll(/'([^']+)':\s*(\d+)/g)) entries[k] = Number(v);
     expect(entries).toEqual(PERIOD_DAYS);
+  });
+
+  test('ninguna ruta del servidor declara su propia copia de PERIOD_DAYS', () => {
+    // Dic-2026: quedaban cuatro (eco-data, eco-geo, eco-topic-description y
+    // exec-overview). Coincidían en 30D y 3M pero no entre sí: a dos les
+    // faltaba '2M' y dos traían '24h/7d/30d/90d'. El mapa es el de @eco/shared.
+    const DECL = /\b(?:const|let|var)\s+PERIOD_DAYS\b/;
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const f = path.join(dir, e.name);
+        if (e.isDirectory()) walk(f);
+        else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) && DECL.test(fs.readFileSync(f, 'utf8'))) offenders.push(path.relative(REPO, f));
+      }
+    };
+    walk(path.join(REPO, 'apps/web/src/app/api'));
+    expect({ offenders }).toEqual({ offenders: [] });
   });
 
   test('todos los períodos del header (shell.js PERIOD_OPTIONS) existen en el mapa canónico', () => {

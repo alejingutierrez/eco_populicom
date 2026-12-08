@@ -26,7 +26,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb, getPool } from '@eco/database';
 import { agencies } from '@eco/database';
 import { eq } from 'drizzle-orm';
-import { resolveWindow } from '@eco/shared';
+import { resolveWindow, loadAgencyCoverage, type PgClientLike } from '@eco/shared';
 import { resolveAgencyId } from '@/lib/agency';
 import { consume, clientKey } from '@/lib/rate-limit';
 import { log } from '@/lib/log';
@@ -74,14 +74,20 @@ export async function GET(request: NextRequest) {
   try {
     // WP-9a: universo de la agencia (UNIVERSE_STRICT_AGENCIES; vacío = histórico).
     const universe = await universeOptsForAgencyId(agencyId);
-    const { terms, refMode, refDays } = await queryTerms(pool, {
-      searchParams, w, agencyId, agencySlug, mode, limit, fast, universe,
+    // Cobertura (cacheada 5 min): la referencia no retrocede más allá del
+    // primer día con datos de la agencia.
+    const coverage = await loadAgencyCoverage(pool as unknown as PgClientLike, agencyId);
+    const { terms, refMode, refDays, refDaysNominal } = await queryTerms(pool, {
+      searchParams, w, agencyId, agencySlug, mode, limit, fast, universe, coverageStartYmd: coverage.startYmd,
     });
     const out = NextResponse.json({
       terms,
       mode,
       refMode,
+      // Días EFECTIVOS de la referencia (recortados a la cobertura) y los que
+      // tocarían sin recorte: la SPA rotula con los primeros.
       refDays: refMode === 'prev' ? refDays : w.days,
+      refDaysNominal: refMode === 'prev' ? refDaysNominal : w.days,
       window: { from: w.startYmd, to: w.endYmd },
       total: terms.length,
       // Se declara la ruta usada: sin `mention_terms` la ventana grande es lenta,

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { agencies, getDb, getPool } from '@eco/database';
-import { PERIOD_DAYS, addDaysYmd, closedWindowYmdInTZ, type PgClientLike } from '@eco/shared';
+import { PERIOD_DAYS, addDaysYmd, dashboardPresetWindowYmdInTZ, type PgClientLike } from '@eco/shared';
 import { eq } from 'drizzle-orm';
 import { resolveAgencyId } from '@/lib/agency';
 import { requireAuth } from '@/lib/auth/require-admin';
@@ -25,7 +25,12 @@ const CACHE_TTL_MS = 5 * 60_000;
 const cache = new Map<string, { at: number; payload: unknown }>();
 const inflight = new Map<string, Promise<unknown>>();
 
-/** La ventana de /api/eco-data: from/to cerrados con su previa de igual largo, o los últimos N días hasta ayer. */
+/**
+ * La ventana de /api/eco-data: from/to con su previa de igual largo, o el preset
+ * que termina HOY ('1D' = ayer). El respaldo por `period` cerraba AYER: la SPA
+ * siempre manda from/to, pero quien llamara con `period` contaba otra ventana
+ * (DF, 8-dic-2026: −11 menciones a 30 días; Gobernadora, +72 a 90).
+ */
 function resolveWindow(sp: URLSearchParams, now = new Date()): SentimentWindow {
   const from = sp.get('from'), to = sp.get('to');
   if (from && to && /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to) && from <= to) {
@@ -33,7 +38,8 @@ function resolveWindow(sp: URLSearchParams, now = new Date()): SentimentWindow {
     const prevEndYmd = addDaysYmd(from, -1);
     return { startYmd: from, endYmd: to, prevStartYmd: addDaysYmd(prevEndYmd, -(days - 1)), prevEndYmd };
   }
-  return closedWindowYmdInTZ(PERIOD_DAYS[sp.get('period') ?? '1M'] ?? 30, now, TZ);
+  const period = sp.get('period') ?? '1M';
+  return dashboardPresetWindowYmdInTZ(period, PERIOD_DAYS[period] ?? 30, now, TZ);
 }
 
 export async function GET(request: NextRequest) {
