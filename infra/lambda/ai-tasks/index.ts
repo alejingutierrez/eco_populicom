@@ -66,6 +66,8 @@ import {
   commentShare,
   loadSentimentTotals,
   loadDailySentimentSeries,
+  loadAgencyCoverage,
+  prevWindowBaseline,
   COMPOSER_MODEL_SONNET,
   type ComposeResult,
 } from '@eco/shared';
@@ -73,6 +75,7 @@ import {
   agencyShortName, buildPeriodAggregates, loadSamples, loadMetricInsightContext, loadDaySamples, loadHeroCandidates,
   loadTopicComposerSamples, loadTopicDailySeries, type HeroCandidate, type PeriodAggregates,
 } from './aggregates';
+import { clipAtSentence } from './clip';
 import {
   COMPOSER_VERSION,
   METRIC_LIGHT_PROFILE,
@@ -1054,6 +1057,12 @@ async function generatePeriodInsightsFor(
   let aggregates: PeriodAggregates;
   try {
     aggregates = await buildPeriodAggregates(client, agency, periodStart, periodEnd, prevStartYmd, prevEndYmd);
+    // Guarda de periodo anterior (@eco/shared/coverage): si el anterior no está
+    // entero dentro de la cobertura, el prompt no lleva variación contra él.
+    // DF a 90 días (8-dic-2026): 57 de 90 días cubiertos y el modelo recibía
+    // «+349 %» para citarlo. La cobertura va cacheada 5 minutos por proceso.
+    const prevBase = prevWindowBaseline(await loadAgencyCoverage(client, agency.id), prevStartYmd, prevEndYmd);
+    if (!prevBase.volume) aggregates = { ...aggregates, noPrevBaseline: true };
   } catch (err) {
     return { agencySlug: agency.slug, status: 'error', message: `aggregates failed: ${(err as Error).message}` };
   }
@@ -1140,7 +1149,9 @@ async function generatePeriodInsightsFor(
           input_schema: DAILY_SUMMARY_TOOL_SCHEMA,
         },
       });
-      const trimmed = (sum.summary ?? '').trim().slice(0, 1400);
+      // Corte en fin de oración (clip.ts): con `.slice(0, 1400)` 257 de 363
+      // resúmenes guardados quedaban a media frase (8-dic-2026).
+      const trimmed = clipAtSentence(sum.summary ?? '');
       if (trimmed.length < 80) return null;
       const headline = typeof sum.headline === 'string' ? stripTags(sum.headline).replace(/\.$/, '').slice(0, 200) : '';
       const peakDates = new Set(peaks.map((p) => p.date));
@@ -1256,6 +1267,9 @@ async function generatePeriodInsightsWithComposer(
       share(periodStart, periodEnd),
       share(prevStartYmd, prevEndYmd),
     ]);
+    // Sin periodo anterior comparable (guarda de cobertura) el motor no recibe
+    // sus totales ni su composición: no tiene contra qué escribir una variación.
+    // (periodComposerInput los descarta cuando `aggregates.noPrevBaseline`).
     const input = periodComposerInput(aggregates, {
       agencyId: agency.id, agencyName: agency.name, shortName: agencyShortName(agency.slug),
       prevStartYmd, prevEndYmd, prevTotals: aggregates.prevTotals, commentShare: cShare, prevCommentShare: prevCShare,
@@ -1484,7 +1498,7 @@ async function generateMetricInsightFor(
         input_schema: METRIC_INSIGHT_TOOL_SCHEMA,
       },
     });
-    const insight = sanitizeStrongOnly(String(parsed.insight ?? '').trim()).slice(0, 1400);
+    const insight = clipAtSentence(sanitizeStrongOnly(String(parsed.insight ?? '').trim()));
     if (!insight) {
       return { agencySlug: agency.slug, status: 'error', message: 'modelo devolvió vacío' };
     }
