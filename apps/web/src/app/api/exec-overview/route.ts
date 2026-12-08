@@ -28,6 +28,7 @@ import { log } from '@/lib/log';
 import { consume, clientKey } from '@/lib/rate-limit';
 import { universeOptsForSlug } from '@/lib/mentions/universe-config';
 import { loadCitizenLens, LENS_MAX_DAYS, type CitizenLens } from '@/lib/exec/citizen-lens';
+import { buildCitizenPulse, loadPulseRows, pulseHistoryFrom, type CitizenPulse, type PulseDayRow } from '@/lib/exec/citizen-pulse';
 
 export const dynamic = 'force-dynamic';
 
@@ -170,6 +171,11 @@ interface ExecOverviewResponse {
    */
   citizen: CitizenLens | null;
   citizenMaxDays: number;
+  /**
+   * Pulso ciudadano: las seis categorías con su salud, sentimiento y riesgo
+   * (todas las fuentes, cualquier ventana). `null` si su carga falló.
+   */
+  citizenPulse: CitizenPulse | null;
 }
 
 /** Banda de crisis → severidad (misma tabla que /api/alerts/history). */
@@ -332,6 +338,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
           log.error('exec-overview', 'citizen lens failed', { msg: (err as Error).message });
           return null;
         });
+
+    // Pulso ciudadano: sus filas se piden en paralelo; se arma al final, con la
+    // cobertura que las tejas por agencia ya dejaron cargada.
+    const pulseRowsPromise: Promise<PulseDayRow[] | null> = loadPulseRows(
+      pool,
+      active.map((a) => ({ id: a.id, slug: a.slug })),
+      { startYmd, endYmd },
+      (slug) => universeOptsForSlug(slug),
+    ).catch((err) => {
+      log.error('exec-overview', 'citizen pulse failed', { msg: (err as Error).message });
+      return null;
+    });
 
     // Por agencia: métricas de la ventana actual + previa + reporte de tópicos.
     const perAgency = await Promise.all(
@@ -590,6 +608,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       }
     });
 
+    const pulseRows = await pulseRowsPromise;
+    let citizenPulse: CitizenPulse | null = null;
+    if (pulseRows) {
+      const coverageStart: Record<string, string | null> = {};
+      for (const a of active) coverageStart[a.slug] = (await loadAgencyCoverage(pool, a.id)).startYmd ?? null;
+      citizenPulse = buildCitizenPulse({ rows: pulseRows, startYmd, endYmd, historyFrom: pulseHistoryFrom(coverageStart) });
+    }
+
     const response: ExecOverviewResponse = {
       periodLabel: formatPeriodLabel(startYmd, endYmd),
       periodStart: startYmd,
@@ -602,6 +628,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       topicWaves,
       citizen: await citizenPromise,
       citizenMaxDays: LENS_MAX_DAYS,
+      citizenPulse,
     };
 
     if (execCacheOn() && cacheKey) {

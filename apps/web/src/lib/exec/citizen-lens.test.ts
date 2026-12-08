@@ -1,10 +1,14 @@
 import { buildCitizenLens, voiceTypeOf, LENS_MIN_NET, type LensRow } from './citizen-lens';
 import { CITIZEN_CATEGORIES, TOPIC_CATEGORY, categoryOfTopic, OTHER_CATEGORY } from './citizen-categories';
 
-// Tópicos de la tabla `topics` de las agencias con recogida, leídos de
+// Tópicos de la tabla `topics` de las agencias activas, leídos de
 // producción el 8-dic-2026. Si se añade o se renombra un tópico, esta lista y
-// el mapa cambian a la vez: un tópico sin categoría cae en «Otros asuntos».
+// el mapa cambian a la vez: un tópico sin categoría queda sin categoría y la prueba falla.
 const TOPICS_EN_BASE: Record<string, string[]> = {
+  aaa: ['averias-interrupciones', 'calidad-agua', 'conflictos-inter-agencia', 'crisis-emergencias', 'gestion-administracion',
+    'impacto-comunitario', 'infraestructura', 'legislacion', 'medio-ambiente', 'servicio-cliente'],
+  sgpr: ['aafaf-finanzas', 'controversias-escrutinio', 'gestion-gobernanza', 'imagen-liderazgo', 'nombramientos',
+    'politank-cabildeo', 'politica-partidista', 'politicas-publicas', 'relaciones-federales', 'relacion-legislatura'],
   ddecpr: ['gestion-secretario', 'incentivos-economicos', 'desarrollo-empresarial', 'criticas-controversias',
     'empleo-fuerza-laboral', 'permisos-reforma', 'inversion-extranjera', 'legislacion-economica', 'comercio-exterior', 'turismo-economia'],
   df: ['controversia-adsef', 'gestion-secretaria', 'asistencia-social', 'proteccion-menores', 'operacion-presupuesto',
@@ -38,7 +42,14 @@ describe('categorías ciudadanas', () => {
     }
   });
 
-  it('un tópico desconocido va a «Otros asuntos», no a una categoría de servicio', () => {
+  it('son las seis categorías de la arquitectura ciudadana, en su orden, cada una con su pregunta', () => {
+    expect(CITIZEN_CATEGORIES.map((c) => c.name)).toEqual([
+      'Economía y Bolsillo', 'Servicios Básicos', 'Seguridad', 'Salud y Bienestar', 'Educación y Futuro', 'Gobierno e Integridad',
+    ]);
+    for (const c of CITIZEN_CATEGORIES) expect(c.question).toMatch(/^¿.+\?$/);
+  });
+
+  it('un tópico desconocido queda sin categoría, no en una de las seis', () => {
     expect(categoryOfTopic('df', 'no-existe')).toBe(OTHER_CATEGORY);
     expect(categoryOfTopic('agencia-nueva', 'energia-agua')).toBe(OTHER_CATEGORY);
   });
@@ -72,9 +83,9 @@ describe('lente ciudadano', () => {
     expect(lens.totals.social).toBe(2);
     expect(lens.totals.shared).toBe(1);
     expect(lens.totals.interactions).toBe(10);
-    const agua = lens.categories.find((c) => c.key === 'agua-luz')!;
+    const agua = lens.categories.find((c) => c.key === 'servicios-basicos')!;
     expect(agua.n).toBe(2);
-    expect(lens.categories.find((c) => c.key === 'ayudas-sociales')!.n).toBe(1);
+    expect(lens.categories.find((c) => c.key === 'economia-bolsillo')!.n).toBe(1);
   });
 
   it('dos agencias en la MISMA categoría: una publicación, dos agencias anotadas', () => {
@@ -85,7 +96,7 @@ describe('lente ciudadano', () => {
         row({ resourceId: 'a', agencySlug: 'ddecpr', agencyName: 'DDEC', topics: ['criticas-controversias'] }),
       ],
     });
-    const c = lens.categories.find((x) => x.key === 'corrupcion-transparencia')!;
+    const c = lens.categories.find((x) => x.key === 'gobierno-integridad')!;
     expect(c.n).toBe(1);
     expect(c.agencies.map((a) => a.slug).sort()).toEqual(['ddecpr', 'gobernadora']);
   });
@@ -95,8 +106,8 @@ describe('lente ciudadano', () => {
       ...W, prevCovered: true,
       rows: [row({ resourceId: 'a', topics: ['gestion-gabinete', 'legislacion-accion-ejecutiva', 'energia-agua'] })],
     });
-    expect(lens.categories.find((c) => c.key === 'gestion-publica')!.n).toBe(1);
-    expect(lens.categories.find((c) => c.key === 'agua-luz')!.n).toBe(1);
+    expect(lens.categories.find((c) => c.key === 'gobierno-integridad')!.n).toBe(1);
+    expect(lens.categories.find((c) => c.key === 'servicios-basicos')!.n).toBe(1);
     expect(lens.totals.social).toBe(1);
   });
 
