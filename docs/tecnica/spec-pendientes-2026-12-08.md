@@ -1,6 +1,6 @@
 # Spec · Cuatro pendientes de la reunión (8-dic-2026)
 
-Versión 0.3 · 8-dic-2026 · Con las decisiones del 8-dic (sección 7). Implementado en la rama, sin desplegar: C1 (gabinete para el cliente). Lo demás sigue pendiente.
+Versión 0.4 · 8-dic-2026 · Con las decisiones del 8-dic (sección 7). Implementado en la rama, sin desplegar: C1 (gabinete para el cliente) y C4 (temas que vuelven). Lo demás sigue pendiente.
 
 Cubre los cuatro pendientes a nombre de Alejandro: alertas y datos, dashboard de gobierno, documento técnico y apoyo técnico. Vale para ECO (este repo) y, donde se indica, para BrandIQ.
 
@@ -100,7 +100,7 @@ Solo ECO. Una vista con dos capas: arriba el gabinete, debajo lo que le preocupa
   - por categoría, las agencias que toca;
   - conteo sin duplicar entre agencias (por id de recurso de la fuente);
   - nunca se nombra a particulares.
-- **C4. Temas que vuelven.**
+- **C4. Temas que vuelven.** **Hecho en la rama el 8-dic, sin desplegar.** La página de Narrativas calcula los regresos desde las fechas de las menciones (`returnsOf` en `apps/web/src/lib/narrative/overview.ts`: más de 14 días sin menciones y luego 3 o más en una semana), los lista («Volvieron en los últimos 30 días») y los marca en el mapa de 26 semanas; eso sale con la web y no necesita la tabla. El historial y el linaje los escribe `eco-narrative-cluster`, que crea la tabla al arrancar: empiezan a guardarse cuando se despliegue ese lambda. Falta: el resumen en el lente ciudadano (va con C3) y mostrar el linaje en pantalla cuando haya datos.
   - Tabla `narrative_status_events` (narrativa, estado anterior, estado nuevo, fecha): el agrupador la escribe en cada cambio. El historial anterior se reconstruye desde las fechas de las menciones.
   - Vínculo de linaje: una narrativa nueva con similitud alta a una dormida de más de 45 días guarda `revives_narrative_id`.
   - Visualización: carril por tema con sus tramos activos y los silencios a la vista, etiqueta «volvió tras N días» y contador de regresos. Entra en Narrativas y, resumida, en el lente ciudadano («temas que regresaron este mes»).

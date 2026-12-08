@@ -65,7 +65,7 @@ export async function GET(request: NextRequest) {
 
   const agencyId = await resolveAgencyId(searchParams);
   if (!agencyId) {
-    return NextResponse.json({ agency: null, asOf: endYmd, narratives: [], series: [], board: { emerging: [], active: [], declining: [] }, lanes: [], stories: [], context: [], alertId: null, cajones: [], counts: { live: 0, dormant: 0, dormantSince: null } });
+    return NextResponse.json({ agency: null, asOf: endYmd, narratives: [], series: [], board: { emerging: [], active: [], declining: [] }, lanes: [], comebacks: [], stories: [], context: [], alertId: null, cajones: [], counts: { live: 0, dormant: 0, dormantSince: null } });
   }
 
   const cacheKey = `${agencyId}|${endYmd}`;

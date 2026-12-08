@@ -8287,6 +8287,15 @@ function NxMapa({ data, colors, selected, onSelect }) {
   const partial = data.windows.map.partialDays;
   const nameMax = Math.floor((L - 26) / 7.2);
   const agencyArt = data.agency.article || 'la agencia';
+  // Temas que vuelven: silencios de más de 14 días seguidos de 3 o más
+  // menciones en una semana (lo calcula el servidor: `returns` y `comebacks`).
+  const mapFrom = data.windows.map.from;
+  const weekIdx = (ymd) => weeks.length - 1 - Math.floor((nxD(ymd) - nxD(mapFrom)) / (7 * 86400000));
+  const comebacks = (data.comebacks || []).filter((id) => byId[id]);
+  const returnText = (a) => {
+    const r = a.returns[a.returns.length - 1];
+    return `volvió el ${nxDateLab(r.day)} tras ${r.silenceDays} días sin menciones${a.returns.length > 1 ? ` · ${a.returns.length}.ª vez` : ''}`;
+  };
   return (
     <div className="card">
       <NxSecHd n="04" title="Mapa de 26 semanas"
@@ -8298,6 +8307,20 @@ function NxMapa({ data, colors, selected, onSelect }) {
             {gapN > 0 && <span><span className="nx-sw" style={{ background: 'repeating-linear-gradient(45deg,var(--hairline-strong) 0 2px,var(--canvas) 2px 5px)', border: '1px solid var(--text-3)' }} />semana sin menciones asignadas a narrativas</span>}
           </div>
         } />
+      {comebacks.length > 0 && (
+        <div className="card-bd" style={{ paddingBottom: 0 }}>
+          <div className="section-eyebrow" style={{ marginBottom: 'var(--sp-15)' }}>Volvieron en los últimos 30 días</div>
+          <ul className="nx-back">
+            {comebacks.map((id) => (
+              <li key={id}>
+                <button type="button" className="nx-back-btn" aria-pressed={id === selected} onClick={() => onSelect(id, true)}>
+                  <b>{byId[id].name}</b> <span className="nx-muted">· {returnText(byId[id])}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="card-bd"><div ref={ref} className="scroll-x">
         <svg width={W} height={H} className="nx-svg" role="group" aria-label="Narrativas de las últimas 26 semanas; la semana en curso está a la izquierda" style={{ display: 'block' }}>
           <defs>
@@ -8360,6 +8383,20 @@ function NxMapa({ data, colors, selected, onSelect }) {
                     </rect>
                   );
                 })}
+                {(a.returns || []).filter((r) => r.day >= mapFrom).map((r) => {
+                  // Más reciente a la izquierda: el silencio queda a la derecha del regreso.
+                  const i = weekIdx(r.day);
+                  const iOld = weekIdx(r.silentFrom < mapFrom ? mapFrom : r.silentFrom);
+                  // El silencio empieza a media semana: si esa semana tiene barra, la línea termina antes de ella.
+                  const x1 = L + (i + 1) * cwk, x2 = L + (vv[iOld] ? iOld : iOld + 1) * cwk;
+                  return (
+                    <g key={r.day}>
+                      <title>{`${a.name}: volvió el ${nxDateLab(r.day)} tras ${r.silenceDays} días sin menciones (desde el ${nxDateLab(r.silentFrom)})`}</title>
+                      {x2 > x1 && <line x1={x1 + 2} x2={x2 - 2} y1={yy + 13} y2={yy + 13} stroke="var(--text-3)" strokeDasharray="2 4" />}
+                      <path d={`M${L + i * cwk + cwk / 2 - 4} ${yy + 1} h8 l-4 5 z`} style={{ fill: 'var(--text)' }} />
+                    </g>
+                  );
+                })}
                 <text x={W - 6} y={yy + 18} textAnchor="end" style={{ fill: 'var(--text-3)' }}>{a.n180}</text>
               </g>
             );
@@ -8369,6 +8406,9 @@ function NxMapa({ data, colors, selected, onSelect }) {
       <div className="card-bd" style={{ paddingTop: 0 }}>
         <div className="nx-legend">
           {usedStories.map((s) => <span key={s} title={storyById[s].subtitle || ''}><span className="nx-sw" style={{ background: storyColor[s], width: 4, height: 12 }} />{storyById[s].name}</span>)}
+          {lanes.some((id) => (byId[id].returns || []).some((r) => r.day >= mapFrom)) && (
+            <span><svg width="26" height="12" aria-hidden="true"><path d="M2 2 h8 l-4 5 z" style={{ fill: 'var(--text)' }} /><line x1="13" x2="26" y1="6" y2="6" stroke="var(--text-3)" strokeDasharray="2 4" /></svg>volvió tras más de 14 días sin menciones (3 o más en una semana)</span>
+          )}
           <span className="nx-muted">cifra de la derecha = menciones en 26 semanas</span>
           {hidden > 0 && (
             <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => setAll((v) => !v)} aria-expanded={all}>

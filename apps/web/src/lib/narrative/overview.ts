@@ -35,6 +35,37 @@ export const MAP_MIN_N = 15;
 /** Carriles que el mapa muestra antes de «Ver todas». */
 export const MAP_CORE_MAX = 40;
 
+/** Días sin menciones tras los que una narrativa se da por apagada (el mismo corte de «dormant» del agrupador). */
+export const RETURN_GAP_DAYS = 14;
+/** Menciones en los 7 días desde el regreso para contarlo: una mención suelta tras el silencio no es un regreso. */
+export const RETURN_MIN_MENTIONS = 3;
+/** Ventana de «volvieron hace poco» de la página. */
+export const COMEBACK_DAYS = 30;
+
+/** Un regreso: la narrativa calló `silenceDays` días (desde `silentFrom`) y volvió el `day`. */
+export interface NarrativeReturn { day: string; silentFrom: string; silenceDays: number }
+
+/**
+ * Regresos de una narrativa a partir de los días de sus menciones (ordenados,
+ * con repetidos). Hay regreso cuando pasan más de RETURN_GAP_DAYS sin
+ * menciones y después entran al menos RETURN_MIN_MENTIONS en 7 días. Se
+ * calcula de las fechas porque el agrupador solo guarda el estado actual:
+ * «revived» dura mientras hay actividad y después se pierde.
+ */
+export function returnsOf(days: string[]): NarrativeReturn[] {
+  const out: NarrativeReturn[] = [];
+  for (let i = 1; i < days.length; i++) {
+    const gap = daysBetween(days[i - 1], days[i]);
+    if (gap <= RETURN_GAP_DAYS) continue;
+    const until = addDaysYmd(days[i], 6);
+    let n = 0;
+    for (let j = i; j < days.length && days[j] <= until; j++) n++;
+    if (n < RETURN_MIN_MENTIONS) continue;
+    out.push({ day: days[i], silentFrom: addDaysYmd(days[i - 1], 1), silenceDays: gap - 1 });
+  }
+  return out;
+}
+
 const LIVE_STATUSES = new Set(['emerging', 'active', 'peaking', 'revived', 'declining']);
 export type BoardColumn = 'emerging' | 'active' | 'declining';
 const COLUMN_OF: Record<string, BoardColumn> = {
@@ -88,6 +119,8 @@ export interface OverviewNarrative {
   n180: number;
   storyId: string | null;
   dupOf: { id: string; name: string } | null;
+  /** Veces que la narrativa se apagó y volvió, en toda su vida (ver `returnsOf`). */
+  returns: NarrativeReturn[];
   inSeries: boolean;
   inBoard: boolean;
   inMap: boolean;
@@ -121,6 +154,8 @@ export interface OverviewPayload {
   series: string[];
   board: Record<BoardColumn, string[]>;
   lanes: string[];
+  /** Narrativas de la página que volvieron en los últimos COMEBACK_DAYS, la más reciente primero. */
+  comebacks: string[];
   stories: Story[];
   context: { week: string; total: number; inNarr: number }[];
   alertId: string | null;
@@ -214,6 +249,7 @@ export function buildOverview(input: OverviewInput): OverviewPayload {
       m7, m7p, neg7, pos7, press7, voices7: voices7.size,
       w, wn, n180: w.reduce((a, b) => a + b, 0),
       storyId: null, dupOf: null,
+      returns: returnsOf(rows.map((r) => r.day)),
       inSeries: false, inBoard: false, inMap: false, inMapCore: false,
       cajon: false,
       peakStart: peak14(rows.map((r) => r.day)).start,
@@ -295,6 +331,11 @@ export function buildOverview(input: OverviewInput): OverviewPayload {
     if (d && byId.has(d.id)) n.dupOf = { id: d.id, name: byId.get(d.id)!.name };
   }
   const dormantRow = input.statusCounts.find((s) => s.status === 'dormant');
+  const comebackFrom = addDaysYmd(endYmd, -(COMEBACK_DAYS - 1));
+  const lastReturn = (n: Work) => n.returns[n.returns.length - 1]?.day ?? '';
+  const comebacks = included.filter((n) => lastReturn(n) >= comebackFrom)
+    .sort((a, b) => lastReturn(b).localeCompare(lastReturn(a)) || b.m30 - a.m30 || a.name.localeCompare(b.name))
+    .map((n) => n.id);
 
   return {
     agency: {
@@ -313,6 +354,7 @@ export function buildOverview(input: OverviewInput): OverviewPayload {
     series,
     board,
     lanes,
+    comebacks,
     stories: shownStories,
     context: ctx,
     alertId: alert?.id ?? null,
