@@ -214,6 +214,19 @@ function reachWeighted(
   return plain / plainN;
 }
 
+/**
+ * La respuesta se guarda un minuto por alcance y ventana (dic-2026). El cálculo
+ * tarda de 2 a 5 s (medido en producción) y al entrar a «Todas las agencias»
+ * llegaba dos veces seguidas, más otra por cada cambio de pantalla. Una
+ * petición que llega mientras otra igual se calcula espera a esa. La llave
+ * lleva las agencias que ESTE llamante puede ver, así que nadie recibe el
+ * gabinete de otro alcance. Los permisos se comprueban antes, en cada petición.
+ */
+const EXEC_CACHE_TTL_MS = 60_000;
+const execCache = new Map<string, { at: number; payload: unknown }>();
+const execPending = new Map<string, Promise<void>>();
+const execCacheOn = () => process.env.NODE_ENV !== 'test';
+
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const rl = consume('exec-overview:' + clientKey(request), { limit: 30, windowMs: 60_000 });
   if (!rl.ok) {
@@ -245,6 +258,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     );
   }
 
+  let cacheKey = '';
+  let cached = false;
+  const pend: { release: (() => void) | null } = { release: null };
   try {
     const window = customRange
       ? customRange
@@ -259,6 +275,20 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       .filter((a) => scope === 'all' || scope.includes(a.slug));
     if (active.length === 0) {
       return NextResponse.json({ error: 'No active agencies' }, { status: 404 });
+    }
+    cacheKey = [active.map((a) => a.slug).sort().join(','), startYmd, endYmd, prevStartYmd, prevEndYmd,
+      process.env.UNIVERSE_STRICT_AGENCIES ?? ''].join('|');
+    if (execCacheOn()) {
+      const waiting = execPending.get(cacheKey);
+      if (waiting) await waiting;
+      const hit = execCache.get(cacheKey);
+      if (hit && Date.now() - hit.at < EXEC_CACHE_TTL_MS) {
+        cached = true;
+        const res = NextResponse.json(hit.payload);
+        res.headers.set('Cache-Control', 'no-store');
+        return res;
+      }
+      execPending.set(cacheKey, new Promise<void>((resolve) => { pend.release = resolve; }));
     }
     const db = getDb();
     const nameRows = await db
@@ -574,6 +604,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       citizenMaxDays: LENS_MAX_DAYS,
     };
 
+    if (execCacheOn() && cacheKey) {
+      execCache.set(cacheKey, { at: Date.now(), payload: response });
+      if (execCache.size > 40) execCache.delete(execCache.keys().next().value as string);
+    }
     const res = NextResponse.json(response);
     res.headers.set('Cache-Control', 'no-store');
     return res;
@@ -584,7 +618,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       { status: 500 },
     );
   } finally {
+    if (pend.release) { execPending.delete(cacheKey); pend.release(); }
     log.info('exec-overview', 'request complete', {
+      cached,
       latencyMs: Date.now() - start,
       period: customRange ? 'custom' : periodKey,
     });

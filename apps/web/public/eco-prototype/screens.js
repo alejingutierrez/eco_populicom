@@ -8577,6 +8577,27 @@ function NarrativeScreen({ agency }) {
 // Hook compartido: fetch único de /api/exec-overview al montar. Devuelve
 // { data, loading, error }. `error.code === 403` distingue "sin permiso" de un
 // fallo genérico. Se re-ejecuta si cambia `period` (mismo control del Header).
+// Una sola petición por ventana para las tres pantallas (dic-2026). La ruta
+// tarda de 2 a 5 s (medido en producción: recalcula cada agencia), y antes se
+// pedía DOS veces al entrar a «Todas las agencias» y otra vez al pasar de
+// Tabla a Sala o a Radar. La respuesta se comparte durante un minuto; un
+// fallo no se guarda, para que el siguiente intento vuelva a pedir.
+const EXEC_OVERVIEW_TTL_MS = 60000;
+const execOverviewCache = new Map();
+function execOverviewOnce(query) {
+  const hit = execOverviewCache.get(query);
+  if (hit && Date.now() - hit.at < EXEC_OVERVIEW_TTL_MS) return hit.promise;
+  const promise = fetch('/api/exec-overview?' + query, { credentials: 'same-origin', cache: 'no-store' })
+    .then((r) => {
+      if (r.ok) return r.json();
+      const e = new Error('HTTP ' + r.status); e.code = r.status; return Promise.reject(e);
+    });
+  execOverviewCache.set(query, { at: Date.now(), promise });
+  promise.catch(() => { if ((execOverviewCache.get(query) || {}).promise === promise) execOverviewCache.delete(query); });
+  if (execOverviewCache.size > 12) execOverviewCache.delete(execOverviewCache.keys().next().value);
+  return promise;
+}
+
 function useExecOverview(period) {
   const [data, setData] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
@@ -8592,18 +8613,13 @@ function useExecOverview(period) {
       const to = (typeof localStorage !== 'undefined' && localStorage.getItem('eco.to')) || '';
       if (from && to) { params.set('from', from); params.set('to', to); }
     }
-    const ctrl = new AbortController();
-    fetch('/api/exec-overview?' + params.toString(), { credentials: 'same-origin', cache: 'no-store', signal: ctrl.signal })
-      .then((r) => {
-        if (r.ok) return r.json();
-        const e = new Error('HTTP ' + r.status); e.code = r.status; return Promise.reject(e);
-      })
+    execOverviewOnce(params.toString())
       .then((d) => { if (!cancelled) { setData(d); setLoading(false); } })
       .catch((e) => {
-        if (cancelled || e?.name === 'AbortError') return;
+        if (cancelled) return;
         setError(e); setLoading(false);
       });
-    return () => { cancelled = true; ctrl.abort(); };
+    return () => { cancelled = true; };
   }, [period]);
   return { data, loading, error };
 }
