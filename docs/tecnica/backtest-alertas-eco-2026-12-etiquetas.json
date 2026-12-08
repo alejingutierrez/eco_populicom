@@ -1,0 +1,373 @@
+{
+ "nota": "Etiquetas de A2 (spec-pendientes-2026-12-08). Las puso el agente el 8-dic-2026 leyendo las negativas y las más compartidas de cada día; pendientes de revisión humana. si = merecía aviso (regla 1, 2 o 3); repeticion = mismo asunto ya avisado en el episodio (no merece aviso nuevo; lo cubre el reaviso); no = no merecía; dudoso = cumple la letra de la regla pero el criterio lo discute.",
+ "etiquetas": {
+  "ddecpr": {
+   "2026-07-14": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "El presidente del Senado refiere a la subsecretaria de la Gobernación al PFEI y a Ética por gestiones ante el DDEC; circula el «Libro Blanco» sobre Politank. NotiCel, WAPA, Jay Fonseca."
+   },
+   "2026-07-21": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "Salida del secretario de la Gobernación tras la denuncia jurada del exsecretario del DDEC. Cable de AP en 19 medios; WAPA, Primera Hora, Radio Isla."
+   },
+   "2026-08-18": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "Organizaciones ambientales y profesionales exigen descartar la reforma de permisos, que concentra funciones en el DDEC. El Nuevo Día, NotiCel, Puerto Rico Posts, Prensa Latina."
+   },
+   "2026-09-01": {
+    "etiqueta": "no",
+    "regla": null,
+    "evidencia": "Columna de La Jornada (México) sobre la crisis de agua, replicada en 7 sitios; el DDEC es mención lateral. Más 4 quejas por la plataforma Juvempleo. 27 menciones."
+   },
+   "2026-09-24": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "El PFEI amplía su investigación al subsecretario del DDEC y el Senado refiere a exfuncionarios. 12 medios: El Nuevo Día, El Vocero, WAPA, Telemundo, NotiCel."
+   },
+   "2026-10-13": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "El Senado aprueba la reforma de permisos; protesta frente al Capitolio y senadores del PPD la cuestionan. El Nuevo Día, Metro, TeleOnce."
+   },
+   "2026-10-27": {
+    "etiqueta": "no",
+    "regla": null,
+    "evidencia": "Volumen alto por comentarios bajo publicaciones propias del Mes de la Manufactura: 156 menciones, 12 negativas (8 %). Cero prensa negativa."
+   },
+   "2026-10-28": {
+    "etiqueta": "no",
+    "regla": null,
+    "evidencia": "Mismo hilo de comentarios bajo una publicación propia: 167 menciones, 20 negativas (12 %). Cero prensa negativa."
+   },
+   "2026-11-03": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "Ética Gubernamental radica querellas contra el exsecretario y la exsubsecretaria de la Gobernación por gestiones ante el DDEC; el PFEI investiga al subsecretario. 10 medios: El Nuevo Día, Primera Hora, NotiUno, NotiCel."
+   },
+   "2026-11-04": {
+    "etiqueta": "no",
+    "regla": null,
+    "evidencia": "Una nota de Metro cuestiona el repunte económico que anunció el DDEC: un solo medio. Comentarios críticos sueltos."
+   },
+   "2026-11-18": {
+    "etiqueta": "dudoso",
+    "regla": 3,
+    "evidencia": "42 comentarios negativos en Facebook bajo el anuncio propio de una inversión de $217 millones y 100 empleos. Cero prensa negativa. Cumple la regla 3 solo si se cuenta el día 19 (9 comentarios más)."
+   },
+   "2026-11-19": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "La Junta de Control Fiscal exige al DDEC mejor planificación y coordinación. Dos notas de El Vocero (un solo medio). Siguen los comentarios del día 18."
+   }
+  },
+  "aaa": {
+   "2026-08-03": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "Avería deja sin agua a 50,000 clientes; protesta «Exigimos Agua»; la Junta de Control Fiscal recorta $30 millones. 8 medios: El Nuevo Día, El Vocero, WAPA, WKAQ, TeleOnce."
+   },
+   "2026-08-04": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Misma crisis de agua, segundo día: manifestación en San Juan y el alcalde exige calendario de racionamiento. 17 medios."
+   },
+   "2026-08-05": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Tercer día: plan de racionamiento de Carraízo, reclamos de Loíza, industriales y un representante del PPD. 18 medios."
+   },
+   "2026-08-06": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Cuarto día: empieza el racionamiento para 180,000 abonados; el presidente del Senado critica a la AAA. 15 medios."
+   },
+   "2026-08-07": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "Un juez ordena comparecer al presidente de la AAA bajo advertencia de alguaciles; un senador pide que esté «preso». 18 medios. Hecho nuevo dentro de la misma crisis."
+   },
+   "2026-08-08": {
+    "etiqueta": "no",
+    "regla": null,
+    "evidencia": "Cola de la crisis: opinión y prensa extranjera sobre el racionamiento; sin hecho nuevo. El valor final del día es 0.125."
+   },
+   "2026-08-11": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "La unión UIA convoca un paro de 24 horas en la AAA. 19 medios: El Nuevo Día, El Vocero, WAPA, Radio Isla, NotiCel."
+   },
+   "2026-08-12": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "El paro de la UIA, en curso, con manifestación frente a La Fortaleza. 17 medios."
+   },
+   "2026-10-15": {
+    "etiqueta": "dudoso",
+    "regla": 1,
+    "evidencia": "Arresto de un empleado de la AAA por hurto en una tienda en horas laborables y con vehículo oficial. 8 medios (WAPA, NotiUno, Metro). Nota policial; 23 menciones."
+   }
+  },
+  "gobernadora": {
+   "2026-07-20": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "El PFEI pide más tiempo en una pesquisa a una allegada; un sindicato y una senadora exigen la salida del secretario de la Gobernación. 7 medios: WAPA, TeleOnce, Jay Fonseca."
+   },
+   "2026-07-21": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Sale el secretario de la Gobernación; la oposición dice que no basta. 21 medios (AP, El Nuevo Día, El Vocero, Metro). Mismo asunto del día 20, pero es el pico: 222 menciones."
+   },
+   "2026-08-12": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "Paro de la unión UIA de la AAA con marcha a La Fortaleza; la unión responde a expresiones de la gobernadora. 12 medios: El Nuevo Día, WAPA, Primera Hora, NotiUno."
+   },
+   "2026-08-22": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "Protesta y choque con la Policía frente a una recaudación de fondos; Bad Bunny pide su renuncia en concierto. 13 medios: Telemundo, El Nuevo Día, El Vocero, Metro."
+   },
+   "2026-08-23": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "El pedido de renuncia de Bad Bunny da la vuelta en 37 medios internacionales (Fox News, Cadena SER, El Universo). Mismo asunto del día 22."
+   },
+   "2026-08-24": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Cola del mismo asunto en prensa extranjera (USA Today, Hola) y crítica por su viaje a Nueva York durante el racionamiento. 20 medios."
+   },
+   "2026-09-10": {
+    "etiqueta": "no",
+    "regla": null,
+    "evidencia": "Asuntos sueltos sin hecho dominante: contrato de Power Expectations, fondos para Miss Universe, pancartas en Aibonito. El valor final del día es 0.294."
+   },
+   "2026-10-07": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "Vista del Senado: la exjefa de la ADSEF declara bajo juramento y menciona a la gobernadora; FICPRO y empleados de Familia le piden intervenir. 15 medios."
+   },
+   "2026-10-08": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Segundo día: el PPD pide destituir a la secretaria de la Familia y la gobernadora descalifica el testimonio. 12 medios."
+   },
+   "2026-10-20": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "Documentos de El Nuevo Día sobre pagos adelantados a NOLA Education; Telemundo: la gobernadora guarda silencio sobre su secretaria. 17 medios."
+   },
+   "2026-10-25": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "La ACLU la responsabiliza por los operativos de ICE y la SIP denuncia deterioro del acceso a la información. 13 medios: Primera Hora, NotiCel, El Nuevo Día; un video ciudadano pasa de 20,000 interacciones."
+   },
+   "2026-11-02": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "El presidente del Senado la culpa por la controversia en Familia y un senador anuncia referidos; maestros exigen el pago de la Carrera Magisterial. 14 medios."
+   },
+   "2026-11-03": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "La jueza presidenta del Tribunal Supremo lamenta que firmara la reforma judicial; choque público con el presidente del Senado. 16 medios. Asunto distinto al del día 2."
+   },
+   "2026-11-04": {
+    "etiqueta": "no",
+    "regla": null,
+    "evidencia": "Continuación de los asuntos de los días 2 y 3 (Familia, reforma judicial), sin hecho nuevo dominante. 14 medios."
+   },
+   "2026-11-05": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "Marcha de maestros a La Fortaleza; tres asociaciones de periodistas reclaman que cese de obstaculizar a la prensa. 18 medios."
+   },
+   "2026-11-06": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "Congresistas y el comisionado residente repudian las redadas de ICE y critican su colaboración. 23 medios (El Nuevo Día, Infobae, Swissinfo)."
+   },
+   "2026-11-16": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "Renuncia la secretaria de la Familia; el presidente del Senado reclama que sea inmediata. 20 medios (El Nuevo Día, Primera Hora, La Nación, AP)."
+   },
+   "2026-11-17": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Segundo día de la renuncia: senadores cuestionan que se quede hasta el 31 de diciembre. 19 medios."
+   },
+   "2026-11-19": {
+    "etiqueta": "dudoso",
+    "regla": 2,
+    "evidencia": "El presidente del Senado dice que su reelección «no es viable». 15 medios. Disputa de partido con 23 % de negativas, por debajo de lo usual; 238 menciones."
+   },
+   "2026-11-27": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "Marcha del «Día de la Indignación Nacional» en Hato Rey, con miles de personas. 20 medios (Univision, WAPA, Chicago Tribune)."
+   }
+  },
+  "df": {
+   "2026-08-19": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "FICPRO y hogares de cuido prolongado reclaman a Familia el pago de deudas. 11 medios: El Vocero, Metro, NotiCel, NotiUno."
+   },
+   "2026-09-02": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "Se suspende el servicio de amas de llaves a unos 1,650 adultos mayores por falta de contrato; un legislador denuncia inacción. 5 medios: Metro, NotiCel, Radio Isla."
+   },
+   "2026-09-04": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "Un senador afirma que autoridades federales investigan a la secretaria; Servicios Generales anula una solicitud de propuestas. 9 medios: WAPA, Radio Isla, El Vocero."
+   },
+   "2026-09-14": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "Familia desconoce el paradero de 39 menores bajo su tutela; la gobernadora lo reconoce. WAPA, Metro, NotiUno, Jay Fonseca."
+   },
+   "2026-09-28": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "Piden la renuncia a la administradora de la ADSEF; cierre del hogar donde murió un bebé. 10 medios: Telemundo, El Nuevo Día, El Vocero."
+   },
+   "2026-09-29": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Escala el caso ADSEF: el Senado refiere a Justicia las alegaciones sobre el contrato de Star Academy. 17 medios."
+   },
+   "2026-09-30": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo caso: la secretaria responde a la exjefa de la ADSEF. 16 medios; 322 menciones."
+   },
+   "2026-10-01": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo caso: un documento del Senado contradice la versión sobre el contrato de $38 millones. 18 medios."
+   },
+   "2026-10-02": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo caso: el presidente del Senado publica evidencia. 12 medios."
+   },
+   "2026-10-05": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "Tras dos días bajo el umbral: investigaciones simultáneas de Justicia, la Inspectora General y el Senado. 15 medios."
+   },
+   "2026-10-06": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo caso: un representante pide la renuncia de la secretaria; nuevos documentos. 15 medios."
+   },
+   "2026-10-07": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo caso, día pico: vista del Senado con la secretaria y la exjefa de la ADSEF. 602 menciones, 391 negativas."
+   },
+   "2026-10-08": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo caso: la fiscalía federal se expresa sobre el contrato. 547 menciones."
+   },
+   "2026-10-09": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo caso: la empresa evaluadora exige rectificar. 13 medios."
+   },
+   "2026-10-10": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo caso: un sindicato exige la destitución; denuncian salarios de $7,000 en un centro de llamadas. 4 medios."
+   },
+   "2026-10-13": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "Una exdirectora legal de la ADSEF declara ante el FBI; FICPRO denuncia deudas con hogares. El Nuevo Día, Radio Isla."
+   },
+   "2026-10-16": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "«Otro viaje y otro contrato» de la secretaria; un representante critica su presencia en un acto de la gobernadora. 19 medios (Telemundo, WAPA, El Nuevo Día)."
+   },
+   "2026-10-17": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "Una madre exige respuestas por la muerte de su hijo en un hogar de Familia (más de 16,000 interacciones); filas de cientos por el PAN. 7 medios."
+   },
+   "2026-10-19": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "La secretaria de Justicia confirma que investigará; nuevos documentos de El Nuevo Día sobre NOLA Education. 7 medios."
+   },
+   "2026-10-20": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo asunto del día 19: investigación preliminar; la gobernadora no responde si le tiene confianza. 12 medios."
+   },
+   "2026-10-21": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo tramo, con hecho nuevo: una exempleada demanda a la secretaria por acoso laboral. 14 medios."
+   },
+   "2026-10-22": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo tramo: se anuncian seis demandas más; menores duermen en oficinas de Familia. 14 medios."
+   },
+   "2026-10-23": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo tramo: un senador del PNP dice que debe renunciar; la empresa evaluadora demanda por $2.5 millones. 12 medios."
+   },
+   "2026-10-31": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "NOLA Education contradice el testimonio jurado de la secretaria sobre un viaje; editorial de El Nuevo Día pide su renuncia. 9 medios."
+   },
+   "2026-11-01": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo asunto del día 31: La Fortaleza deja en la secretaria las explicaciones. 9 medios."
+   },
+   "2026-11-02": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo tramo: la secretaria es referida a autoridades federales. 11 medios."
+   },
+   "2026-11-12": {
+    "etiqueta": "si",
+    "regla": 2,
+    "evidencia": "El Senado anuncia votación para exigir la destitución; nuevos referidos a cuatro agencias. 11 medios."
+   },
+   "2026-11-13": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Mismo asunto: el Senado pospone la votación. 13 medios."
+   },
+   "2026-11-16": {
+    "etiqueta": "si",
+    "regla": 1,
+    "evidencia": "Renuncia la secretaria de la Familia. 25 medios (AP, El Nuevo Día, WAPA)."
+   },
+   "2026-11-17": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Segundo día de la renuncia: informe legislativo con 22 referidos. 16 medios."
+   },
+   "2026-11-18": {
+    "etiqueta": "repeticion",
+    "regla": null,
+    "evidencia": "Tercer día: cuestionan que se quede hasta fin de año. 14 medios."
+   }
+  }
+ }
+}
