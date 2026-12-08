@@ -537,6 +537,12 @@ barrido programado lo hace.
   «la gente»: en 30 días, de 2.865 publicaciones 362 eran de personas y 1.654
   de medios. Cuenta una vez la publicación que está en dos agencias (por
   `bw_resource_id`) y no devuelve autores.
+- **Tabla, Sala y Radar se leen por TEMAS desde el 8-dic-2026** (`TablaTemas`,
+  `SalaTemas`, `RadarTemas` en `screens.js`), con las agencias en una tira de
+  contexto. Salen de `data.citizen`; sin lente (ventana de más de 92 días) cada
+  una cae a la vista por agencias de antes (`*AgenciasScreen`). Los niveles del
+  Radar («Atender», «Vigilar», «En calma»: 25 % y 12 % de negativas, y 30
+  negativas para «Atender») son una lectura de pantalla, no los avisos de crisis.
 - **Las categorías viven en código** (`citizen-categories.ts`): un mapa escrito
   a mano de cada tópico de agencia a una categoría. Al añadir o renombrar un
   tópico, o al dar de alta una agencia, hay que añadirlo ahí y en la lista de la

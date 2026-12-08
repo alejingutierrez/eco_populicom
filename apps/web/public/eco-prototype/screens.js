@@ -8835,9 +8835,493 @@ function CitizenLensBlock({ data }) {
 }
 
 // --------------------------------------------------------------------
-// TablaScreen — ranking de salud digital (BHI desc)
+// GABINETE POR TEMAS (dic-2026): Tabla, Sala y Radar leídas desde el lente
+// ciudadano, con las agencias de contexto. Diseño elegido por producto sobre
+// nueve maquetas con datos reales (segunda ronda, las tres «A» mejoradas).
+// Todo sale de `data.citizen` de /api/exec-overview; sin lente (ventanas de
+// más de 92 días, o si su carga falló) cada pantalla cae a la vista por
+// agencias de antes (TablaAgenciasScreen, SalaAgenciasScreen,
+// RadarAgenciasScreen).
+//
+// Quién publica: personas, medios, instituciones (con las cuentas propias de
+// las agencias) y otras páginas. «Redes» no es «la gente», y por eso la barra
+// va partida y la cifra de personas aparte.
 // --------------------------------------------------------------------
-function TablaScreen({ period }) {
+const EXV = { persona: 'var(--info)', medio: 'var(--text)', inst: '#C2410C', pagina: 'var(--text-3)' };
+const exvParts = (c) => [
+  { k: 'Personas', n: c.voices.persona || 0, color: EXV.persona },
+  { k: 'Medios', n: c.voices.medio || 0, color: EXV.medio },
+  { k: 'Instituciones', n: (c.voices.institucion || 0) + (c.voices.propia || 0), color: EXV.inst },
+  { k: 'Otras páginas', n: c.voices.pagina || 0, color: EXV.pagina },
+];
+// Cifras enteras: aquí se comparan temas entre sí y «2.0K» contra «1,958» no deja.
+const exNum = (n) => Number(n || 0).toLocaleString('en-US');
+// Nombre corto de una agencia: el que ya trae el lente en sus temas.
+const exAgencyLabel = (data, slug, fallback) => {
+  for (const c of (data.citizen && data.citizen.categories) || []) {
+    const hit = c.agencies.find((a) => a.slug === slug);
+    if (hit) return hit.label;
+  }
+  return fallback || slug;
+};
+const exNet = (v) => (v == null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`);
+const exNetColor = (v) => (v == null ? 'var(--text-3)' : v <= -10 ? 'var(--neg)' : v >= 10 ? 'var(--pos)' : 'var(--text-2)');
+const exTint = (v) => {
+  if (v == null) return 'var(--canvas-2)';
+  if (v <= -50) return 'color-mix(in oklab, var(--neg) 26%, var(--canvas))';
+  if (v <= -20) return 'color-mix(in oklab, var(--neg) 17%, var(--canvas))';
+  if (v <= -5) return 'color-mix(in oklab, var(--neg) 8%, var(--canvas))';
+  if (v < 5) return 'color-mix(in oklab, var(--text-3) 10%, var(--canvas))';
+  return 'color-mix(in oklab, var(--pos) 14%, var(--canvas))';
+};
+const exBefore = (c) => (c.prevN == null ? 'sin base' : `antes ${exNum(c.prevN)}`);
+const exNegShare = (c) => (c.n > 0 ? c.negative / c.n : 0);
+// Niveles del Radar: lectura de la parte negativa de cada tema. No son los
+// avisos de crisis, que siguen saliendo por agencia.
+const EX_LEVELS = [
+  { k: 'atender', title: 'Atender', sub: 'Una de cada cuatro publicaciones o más es negativa', fg: 'var(--neg)', bg: 'var(--neg-bg)' },
+  { k: 'vigilar', title: 'Vigilar', sub: 'Entre el 12 % y el 25 % es negativa', fg: 'var(--warn)', bg: 'var(--warn-bg)' },
+  { k: 'calma', title: 'En calma', sub: 'Menos del 12 % es negativa', fg: 'var(--pos)', bg: 'var(--pos-bg)' },
+];
+const exLevel = (c) => { const s = exNegShare(c); return s >= 0.25 && c.negative >= 30 ? 0 : s >= 0.12 ? 1 : 2; };
+
+function ExecArea({ vals, w = 110, h = 30, color = 'var(--text)', fill = 'color-mix(in oklab, var(--text-3) 18%, transparent)' }) {
+  const n = vals.length;
+  if (n < 2) return <svg width={w} height={h} aria-hidden="true" />;
+  const m = Math.max(1, ...vals);
+  const pts = vals.map((v, i) => [(i * w) / (n - 1), h - 3 - (v / m) * (h - 8)]);
+  const d = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  const pk = vals.indexOf(Math.max(...vals));
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" style={{ flex: 'none' }}>
+      <polygon points={`0,${h} ${d} ${w},${h}`} style={{ fill }} />
+      <polyline points={d} fill="none" style={{ stroke: color }} strokeWidth="1.6" />
+      <circle cx={pts[pk][0]} cy={pts[pk][1]} r="3" style={{ fill: color }} />
+    </svg>
+  );
+}
+
+function ExecVoiceBar({ c, width, height = 22 }) {
+  const parts = exvParts(c);
+  const total = parts.reduce((a, p) => a + p.n, 0) || 1;
+  return (
+    <div role="img" aria-label={`${exNum(c.n)} publicaciones: ${parts.map((p) => `${p.k.toLowerCase()} ${p.n}`).join(', ')}`}
+      style={{ display: 'flex', width, height, borderRadius: 'var(--r-md)', overflow: 'hidden', flex: 'none' }}>
+      {parts.map((p) => <div key={p.k} style={{ width: `${(p.n / total) * 100}%`, background: p.color }} />)}
+    </div>
+  );
+}
+
+function ExecVoiceLegend() {
+  const items = [['Personas', EXV.persona], ['Medios', EXV.medio], ['Instituciones', EXV.inst], ['Otras páginas', EXV.pagina]];
+  return items.map(([l, c]) => (
+    <span key={l} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-15)' }}>
+      <span style={{ width: 10, height: 10, borderRadius: 2, background: c, display: 'inline-block' }} />{l}
+    </span>
+  ));
+}
+
+// Los cuatro titulares que abren Tabla y Sala. Cada uno sale de una regla fija
+// sobre las cifras del lente; el que no tiene con qué (sin periodo anterior
+// cubierto, o ningún tema que crezca) no se pinta.
+function ExecHeadlines({ lens }) {
+  const serv = lens.categories.filter((c) => c.kind === 'servicio');
+  const gob = lens.categories.filter((c) => c.kind === 'gobierno' && c.key !== 'otros');
+  const items = [];
+  if (serv[0]) items.push({ eyebrow: 'De lo que más se habla', big: serv[0].name, small: `${exNum(serv[0].n)} publicaciones · ${exNum(serv[0].people)} de personas` });
+  const worst = serv.filter((c) => c.n >= 60).sort((a, b) => exNegShare(b) - exNegShare(a))[0];
+  if (worst && worst.negative > 0) items.push({ eyebrow: 'Donde el tono es peor', big: worst.name, small: `${exNum(worst.negative)} negativas de ${exNum(worst.n)} · neto ${exNet(worst.net)}`, neg: true });
+  const up = serv.filter((c) => c.prevN != null && c.prevN >= 40 && c.n > c.prevN).sort((a, b) => b.n / b.prevN - a.n / a.prevN)[0];
+  if (up) items.push({ eyebrow: 'Lo que más creció', big: up.name, small: `${exNum(up.n)} publicaciones · antes ${exNum(up.prevN)}` });
+  const gw = gob.filter((c) => c.n >= 60).sort((a, b) => exNegShare(b) - exNegShare(a))[0];
+  if (gw) items.push({ eyebrow: 'Sobre el gobierno mismo', big: gw.name, small: `${exNum(gw.negative)} negativas de ${exNum(gw.n)} · neto ${exNet(gw.net)}`, neg: true });
+  if (items.length === 0) return null;
+  return (
+    <div className="card" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))' }}>
+      {items.map((it, i) => (
+        <div key={it.eyebrow} style={{ padding: 'var(--sp-4) var(--sp-5)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderLeft: i ? '1px solid var(--hairline)' : 'none' }}>
+          <span className="section-eyebrow">{it.eyebrow}</span>
+          <span style={{ fontSize: 'var(--fs-display-md)', fontWeight: 700, lineHeight: 1.15, color: it.neg ? 'var(--neg)' : 'var(--text)' }}>{it.big}</span>
+          <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>{it.small}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Línea de denominadores: abre las tres pantallas.
+function ExecLensTotals({ data }) {
+  const t = data.citizen.totals;
+  const ok = (data.agencies || []).filter((a) => a.dataState === 'ok').length;
+  const off = (data.agencies || []).length - ok;
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1) var(--sp-4)', alignItems: 'baseline', fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>
+      <span><b className="num" style={{ color: 'var(--text)', fontSize: 'var(--fs-body-lg)' }}>{exNum(t.social)}</b> publicaciones en redes</span>
+      <span><b className="num" style={{ color: 'var(--info)', fontSize: 'var(--fs-body-lg)' }}>{exNum(t.people)}</b> de personas</span>
+      <span><b className="num" style={{ color: 'var(--text)' }}>{exNum(t.byVoice.medio)}</b> de medios</span>
+      <span><b className="num" style={{ color: 'var(--text)' }}>{exNum(t.byVoice.institucion + t.byVoice.propia)}</b> de instituciones</span>
+      <span>{ok} {ok === 1 ? 'agencia' : 'agencias'} con datos{off > 0 ? ` · ${off} sin recogida` : ''} · {data.periodLabel}</span>
+    </div>
+  );
+}
+
+// Las agencias, de contexto: una tira con su riesgo dibujado.
+function ExecAgencyStrip({ data }) {
+  const rows = [...(data.agencies || [])].sort((a, b) => a.rank - b.rank);
+  const live = rows.filter((a) => a.dataState === 'ok');
+  const off = rows.filter((a) => a.dataState !== 'ok');
+  return (
+    <div className="card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'stretch' }}>
+      <div style={{ padding: 'var(--sp-3) var(--sp-4)', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 'var(--sp-05)' }}>
+        <span className="section-eyebrow">Agencias</span>
+        {off.length > 0 && <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-3)' }} title={off.map((a) => a.name + (a.lastMentionYmd ? ` (hasta ${stDate(a.lastMentionYmd)})` : '')).join(', ')}>{off.length} sin recogida</span>}
+      </div>
+      {live.map((a) => {
+        const cb = agencyBandPill(a);
+        const pct = Math.max(0, Math.min(100, parseFloat(String(a.display.crisis.value || '0').replace(',', '.')) || 0));
+        return (
+          <div key={a.slug} style={{ flex: '1 1 250px', display: 'flex', alignItems: 'center', gap: 'var(--sp-3)', padding: 'var(--sp-3) var(--sp-4)', borderLeft: '1px solid var(--hairline)' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-05)', minWidth: 0 }}>
+              <b style={{ fontSize: 'var(--fs-body)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.name}>{exAgencyLabel(data, a.slug, a.name)}</b>
+              <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>Salud <span className="num" style={{ color: 'var(--text)' }}>{a.display.bhi.value || '—'}</span> · Neto <span className="num" style={{ color: a.nss < 0 ? 'var(--neg)' : 'var(--text)' }}>{a.display.nss.value || '—'}</span></span>
+            </div>
+            <div style={{ flexGrow: 1 }} />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', alignItems: 'flex-end', flex: 'none' }}>
+              <div role="img" aria-label={`Riesgo de crisis ${a.display.crisis.value || 'sin dato'}`} style={{ position: 'relative', width: 140, height: 6, borderRadius: 3, background: 'color-mix(in oklab, var(--text-3) 18%, transparent)' }}>
+                <div style={{ position: 'absolute', inset: 0, width: `${pct}%`, borderRadius: 3, background: cb.color }} />
+                <div style={{ position: 'absolute', left: '25%', top: -2, width: 1, height: 10, background: 'var(--text-3)' }} />
+                <div style={{ position: 'absolute', left: '40%', top: -2, width: 1, height: 10, background: 'var(--text-3)' }} />
+              </div>
+              <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>Riesgo <span className="num" style={{ color: 'var(--text)' }}>{a.display.crisis.value || '—'}</span> <span className={`pill ${cb.cls}`} style={{ fontSize: 'var(--fs-body-sm)', padding: '1px 6px', marginLeft: 4 }}>{cb.label}</span></span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ExecThemesEmpty() {
+  return <div className="card" style={{ padding: 'var(--sp-6)', textAlign: 'center', color: 'var(--text-3)' }}>Sin publicaciones en redes en este periodo.</div>;
+}
+
+// --------------------------------------------------------------------
+// Tabla — ranking de temas
+// --------------------------------------------------------------------
+function TablaTemas({ data }) {
+  const lens = data.citizen;
+  const cats = lens.categories.filter((c) => c.n > 0);
+  if (cats.length === 0) return <ExecThemesEmpty />;
+  const max = Math.max(...cats.map((c) => c.n));
+  const cols = '34px minmax(170px, 1.1fr) minmax(280px, 2.2fr) 140px 190px minmax(120px, 1fr)';
+  const groups = [
+    { k: 'servicio', title: 'Servicios y vida diaria', sub: 'lo que la gente recibe del gobierno' },
+    { k: 'gobierno', title: 'Gobierno y política', sub: 'la conversación sobre el gobierno mismo' },
+  ];
+  return (
+    <div className="card">
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--sp-2) var(--sp-4)', padding: 'var(--sp-3) var(--sp-5)', fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>
+        <span className="section-eyebrow">Quién publica</span>
+        <ExecVoiceLegend />
+        <span style={{ marginLeft: 'auto' }}>El punto marca el tono neto · la serie, el periodo con su pico</span>
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <div style={{ minWidth: 980 }}>
+          {groups.map((g) => {
+            const rows = cats.filter((c) => c.kind === g.k);
+            if (rows.length === 0) return null;
+            return (
+              <div key={g.k}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--sp-2)', padding: 'var(--sp-3) var(--sp-5) var(--sp-2)', background: 'var(--canvas-2)', borderTop: '1px solid var(--hairline)' }}>
+                  <b style={{ fontSize: 'var(--fs-body-sm)' }}>{g.title}</b>
+                  <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>{g.sub}</span>
+                </div>
+                {rows.map((c, i) => {
+                  const pos = Math.max(0, Math.min(1, ((c.net == null ? 0 : c.net) + 80) / 100)) * 120;
+                  return (
+                    <div key={c.key} className="row-hover" style={{ display: 'grid', gridTemplateColumns: cols, gap: 'var(--sp-3)', alignItems: 'center', padding: 'var(--sp-2) var(--sp-5)', borderTop: '1px solid var(--hairline)' }}>
+                      <span className="num" style={{ fontSize: 'var(--fs-num-md)', fontWeight: 600, color: 'var(--text-3)' }}>{i + 1}</span>
+                      <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                        <span style={{ fontSize: 'var(--fs-body-lg)', fontWeight: 700 }}>{c.name}</span>
+                        <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>{(c.emotions || []).slice(0, 2).map((x) => x.name).join(' · ') || '—'}</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', minWidth: 0 }}>
+                        <ExecVoiceBar c={c} width={`${6 + (c.n / max) * 74}%`} />
+                        <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
+                          <span className="num" style={{ fontSize: 'var(--fs-body-lg)', fontWeight: 700 }}>{exNum(c.n)}</span>
+                          <span className="num" style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--info)', fontWeight: 600, whiteSpace: 'nowrap' }}>{exNum(c.people)} pers.</span>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                        <div aria-hidden="true" style={{ position: 'relative', width: 120, height: 12 }}>
+                          <div style={{ position: 'absolute', left: 0, top: 4, width: 72, height: 4, borderRadius: 2, background: 'color-mix(in oklab, var(--neg) 30%, var(--canvas))' }} />
+                          <div style={{ position: 'absolute', left: 72, top: 4, width: 24, height: 4, background: 'color-mix(in oklab, var(--text-3) 22%, var(--canvas))' }} />
+                          <div style={{ position: 'absolute', left: 96, top: 4, width: 24, height: 4, borderRadius: 2, background: 'color-mix(in oklab, var(--pos) 30%, var(--canvas))' }} />
+                          <div style={{ position: 'absolute', left: pos - 6, top: 0, width: 12, height: 12, borderRadius: '50%', background: c.net != null && Math.abs(c.net) >= 10 ? exNetColor(c.net) : 'var(--text)', boxShadow: '0 0 0 2px var(--canvas)' }} />
+                        </div>
+                        <span className="num" style={{ fontSize: 'var(--fs-body-sm)', fontWeight: 600, color: exNetColor(c.net) }}>neto {exNet(c.net)}</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
+                        <ExecArea vals={c.daily || []} />
+                        <span className="num" style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)', whiteSpace: 'nowrap' }}>{exBefore(c)}</span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 'var(--sp-1) var(--sp-3)', flexWrap: 'wrap', justifyContent: 'flex-end', fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>
+                        {c.agencies.map((a) => <span key={a.slug} style={{ whiteSpace: 'nowrap' }}><b style={{ color: 'var(--text)' }}>{a.label}</b> <span className="num">{exNum(a.n)}</span></span>)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --------------------------------------------------------------------
+// Sala — muro de temas (treemap: el área mide publicaciones, el color el tono)
+// --------------------------------------------------------------------
+function execSquarify(items, W, H) {
+  // Tiras alternas, la mayor primero; cada tira se cierra cuando añadir otra
+  // ficha empeora la proporción de la peor.
+  const out = [];
+  let rest = [...items].sort((a, b) => b.v - a.v);
+  let total = rest.reduce((s, i) => s + i.v, 0);
+  let x = 0, y = 0, w = W, h = H;
+  while (rest.length && total > 0) {
+    const horiz = w >= h;
+    let row = [], rs = 0, best = null;
+    for (const it of rest) {
+      const cand = [...row, it], cs = rs + it.v;
+      const side = (cs / total) * (horiz ? w : h), other = horiz ? h : w;
+      const worst = Math.max(...cand.map((c) => { const l = (other * c.v) / cs; return Math.max(side / l, l / side); }));
+      if (best != null && worst > best) break;
+      row = cand; rs = cs; best = worst;
+    }
+    const side = (rs / total) * (horiz ? w : h);
+    let off = 0;
+    for (const it of row) {
+      const len = ((horiz ? h : w) * it.v) / rs;
+      out.push(horiz ? { ...it, x, y: y + off, w: side, h: len } : { ...it, x: x + off, y, w: len, h: side });
+      off += len;
+    }
+    if (horiz) { x += side; w -= side; } else { y += side; h -= side; }
+    rest = rest.slice(row.length); total -= rs;
+  }
+  return out;
+}
+
+function ExecWall({ cats, height = 520 }) {
+  const ref = React.useRef(null);
+  const [w, setW] = React.useState(0);
+  React.useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = () => setW(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // Un tema muy pequeño recibe un área mínima para que su nombre quepa.
+  const floor = Math.max(1, cats.reduce((s, c) => s + c.n, 0) * 0.03);
+  const tiles = w > 0 ? execSquarify(cats.map((c) => ({ c, v: Math.max(c.n, floor) })), w, height) : [];
+  return (
+    <div ref={ref} style={{ position: 'relative', width: '100%', height }}>
+      {tiles.map(({ c, x, y, w: tw, h: th }) => {
+        const big = tw > 210 && th > 150, med = tw > 110 && th > 74;
+        return (
+          <div key={c.key} title={`${c.name}: ${exNum(c.n)} publicaciones, ${exNum(c.people)} de personas, neto ${exNet(c.net)}`}
+            style={{ position: 'absolute', left: x, top: y, width: tw - 5, height: th - 5, boxSizing: 'border-box', background: exTint(c.net), borderRadius: 'var(--r-lg)', padding: big ? 16 : 10, display: 'flex', flexDirection: 'column', gap: 3, overflow: 'hidden' }}>
+            {!big && !med
+              ? <span style={{ fontSize: 'var(--fs-body-sm)', fontWeight: 700, lineHeight: 1.15, overflowWrap: 'anywhere' }}>{c.name} <span className="num" style={{ fontWeight: 600 }}>{exNum(c.n)}</span></span>
+              : <span style={{ fontSize: big ? 'var(--fs-title-lg)' : 'var(--fs-body-sm)', fontWeight: 700, lineHeight: 1.15 }}>{c.name}</span>}
+            {(big || med) && <span className="num" style={{ fontSize: big ? 'var(--fs-num-xl)' : 'var(--fs-num-md)', fontWeight: 600, lineHeight: 1.1 }}>{exNum(c.n)}</span>}
+            {big && <span style={{ fontSize: 'var(--fs-body-sm)' }}><b className="num" style={{ color: 'var(--info)' }}>{exNum(c.people)}</b> de personas · neto <b className="num" style={{ color: exNetColor(c.net) }}>{exNet(c.net)}</b></span>}
+            {(big || med) && <div style={{ flexGrow: 1 }} />}
+            {big && (
+              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--sp-2)' }}>
+                <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>{(c.emotion && c.emotion.name) || '—'} · {exBefore(c)}</span>
+                <div style={{ flexGrow: 1 }} />
+                <ExecArea vals={c.daily || []} w={Math.min(Math.round(tw * 0.45), 170)} h={40} fill="color-mix(in oklab, var(--text) 9%, transparent)" />
+              </div>
+            )}
+            {!big && med && <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>neto <b className="num" style={{ color: exNetColor(c.net) }}>{exNet(c.net)}</b> · {exNum(c.people)} pers.</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function SalaTemas({ data }) {
+  const cats = data.citizen.categories.filter((c) => c.n > 0);
+  if (cats.length === 0) return <ExecThemesEmpty />;
+  const serv = cats.filter((c) => c.kind === 'servicio');
+  const gob = cats.filter((c) => c.kind === 'gobierno');
+  const sum = (l) => l.reduce((s, c) => s + c.n, 0);
+  const swatches = [['−50 o peor', exTint(-60)], ['−20 a −50', exTint(-30)], ['−5 a −20', exTint(-10)], ['neutro', exTint(0)], ['positivo', exTint(20)]];
+  const block = (title, sub, list, flex) => list.length > 0 && (
+    <div style={{ flex, minWidth: 320, display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+        <b style={{ fontSize: 'var(--fs-body-lg)' }}>{title}</b>
+        <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>{sub}{sub ? ' · ' : ''}{exNum(sum(list))} publicaciones</span>
+      </div>
+      <ExecWall cats={list} />
+    </div>
+  );
+  return (
+    <React.Fragment>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2) var(--sp-3)', alignItems: 'center', fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>
+        <span>El área mide publicaciones; el color, el tono neto:</span>
+        {swatches.map(([l, bg]) => <span key={l} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-15)' }}><span style={{ width: 18, height: 12, borderRadius: 3, background: bg, border: '1px solid var(--hairline)', display: 'inline-block' }} />{l}</span>)}
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-5)' }}>
+        {block('Servicios y vida diaria', 'lo que la gente recibe del gobierno', serv, '1.65 1 420px')}
+        {block('Gobierno y política', '', gob, '1 1 320px')}
+      </div>
+    </React.Fragment>
+  );
+}
+
+// --------------------------------------------------------------------
+// Radar — temas a atender
+// --------------------------------------------------------------------
+function ExecRing({ share }) {
+  const C = 2 * Math.PI * 26;
+  return (
+    <svg width="64" height="64" viewBox="0 0 64 64" role="img" aria-label={`${Math.round(share * 100)} % de la conversación es negativa`} style={{ flex: 'none' }}>
+      <circle cx="32" cy="32" r="26" fill="none" strokeWidth="8" style={{ stroke: 'color-mix(in oklab, var(--text-3) 20%, transparent)' }} />
+      <circle cx="32" cy="32" r="26" fill="none" strokeWidth="8" strokeDasharray={`${(share * C).toFixed(1)} ${C.toFixed(1)}`} transform="rotate(-90 32 32)" style={{ stroke: 'var(--neg)' }} />
+      <text x="32" y="37" textAnchor="middle" fontSize="15" fontWeight="700" style={{ fill: 'var(--text)', fontFamily: 'var(--ff-mono)' }}>{Math.round(share * 100)}%</text>
+    </svg>
+  );
+}
+
+function RadarTemas({ data }) {
+  const lens = data.citizen;
+  const cats = lens.categories.filter((c) => c.n >= 20).sort((a, b) => exNegShare(b) - exNegShare(a));
+  const days = lens.days || [];
+  const groups = [[], [], []];
+  cats.forEach((c) => groups[exLevel(c)].push(c));
+  const dayOf = (iso) => { try { return new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Puerto_Rico' }); } catch (_) { return ''; } };
+  const feed = (data.crisisFeed || []).map((f) => ({ ...f, day: dayOf(f.triggeredAt) })).filter((f) => days.includes(f.day));
+  const lanes = [...new Set(feed.map((f) => f.agencySlug))];
+  const nameOf = (slug) => exAgencyLabel(data, slug, ((data.agencies || []).find((a) => a.slug === slug) || {}).name);
+  const ticks = days.length <= 10 ? days : days.filter((_, i) => i % Math.ceil(days.length / 10) === 0);
+  return (
+    <React.Fragment>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-4)', alignItems: 'flex-start' }}>
+        <div style={{ flex: '3 1 620px', minWidth: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 'var(--sp-4)', alignItems: 'start' }}>
+          {EX_LEVELS.map((lv, li) => (
+            <div key={lv.k} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', padding: 'var(--sp-3) var(--sp-4)', borderRadius: 'var(--r-lg)', background: lv.bg }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--sp-2)' }}>
+                  <b style={{ fontSize: 'var(--fs-title-md)', color: lv.fg }}>{lv.title}</b>
+                  <span className="num" style={{ fontSize: 'var(--fs-body-sm)', fontWeight: 600, color: lv.fg }}>{groups[li].length}</span>
+                </div>
+                <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text)' }}>{lv.sub}</span>
+              </div>
+              {groups[li].length === 0 && <div style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-3)', padding: '0 var(--sp-4)' }}>Ningún tema en este nivel.</div>}
+              {groups[li].map((c) => {
+                const dn = c.dailyNegative || [];
+                const pk = dn.length ? dn.indexOf(Math.max(...dn)) : -1;
+                return (
+                  <div key={c.key} className="card" style={{ padding: 'var(--sp-3) var(--sp-4)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)' }}>
+                      <ExecRing share={exNegShare(c)} />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                        <span style={{ fontSize: 'var(--fs-body-lg)', fontWeight: 700, lineHeight: 1.2 }}>{c.name}</span>
+                        <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}><b className="num" style={{ color: 'var(--text)' }}>{exNum(c.negative)}</b> negativas de <span className="num">{exNum(c.n)}</span></span>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--sp-2)' }}>
+                      <ExecArea vals={dn} w={150} h={34} color="var(--neg)" fill="color-mix(in oklab, var(--neg) 14%, transparent)" />
+                      {pk >= 0 && dn[pk] > 0 && <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)', lineHeight: 1.3 }}>peor día<br /><b style={{ color: 'var(--text)' }}>{stDate(days[pk])}</b> · <span className="num">{dn[pk]}</span></span>}
+                    </div>
+                    <div style={{ display: 'flex', gap: 'var(--sp-15)', flexWrap: 'wrap', alignItems: 'center' }}>
+                      {(c.emotions || []).slice(0, 2).map((x) => <span key={x.name} className="pill pill-neu" style={{ fontSize: 'var(--fs-body-sm)', padding: '1px 8px' }}>{x.name}</span>)}
+                      <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>{c.agencies.map((a) => `${a.label} ${exNum(a.n)}`).join(' · ')}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+        <div className="card" style={{ flex: '1 1 280px', minWidth: 0 }}>
+          <div className="card-bd" style={{ paddingBottom: 'var(--sp-2)' }}><span className="section-eyebrow">Temas que regresaron</span></div>
+          {(lens.comebacks || []).length === 0 && <div className="card-bd" style={{ paddingTop: 0, fontSize: 'var(--fs-body-sm)', color: 'var(--text-3)' }}>Ninguno en los últimos 30 días.</div>}
+          {(lens.comebacks || []).slice(0, 7).map((b) => (
+            <div key={b.agencySlug + b.name + b.day} style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: 'var(--sp-2) var(--sp-4)', borderTop: '1px solid var(--hairline)' }}>
+              <span style={{ fontSize: 'var(--fs-body-sm)', fontWeight: 600 }}>{b.name}</span>
+              <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>{b.agencyLabel} · volvió el {stDate(b.day)} tras {b.silenceDays} días de silencio</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="card">
+        <div className="card-bd" style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--sp-3)', flexWrap: 'wrap', paddingBottom: 'var(--sp-2)' }}>
+          <span className="section-eyebrow">Avisos de crisis por agencia · {data.periodLabel}</span>
+          <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>cada punto es un aviso enviado</span>
+        </div>
+        {feed.length === 0
+          ? <div className="card-bd" style={{ paddingTop: 0, fontSize: 'var(--fs-body-sm)', color: 'var(--text-3)' }}>Ningún aviso de crisis en este periodo.</div>
+          : (
+            <div className="card-bd" style={{ paddingTop: 0, display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+              {lanes.map((slug) => (
+                <div key={slug} style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)' }}>
+                  <span style={{ width: 150, flex: 'none', fontSize: 'var(--fs-body-sm)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={nameOf(slug)}>{nameOf(slug)}</span>
+                  <div style={{ position: 'relative', flex: 1, height: 16 }}>
+                    <div style={{ position: 'absolute', left: 0, right: 0, top: 7, height: 1, background: 'var(--hairline)' }} />
+                    {feed.filter((f) => f.agencySlug === slug).map((f, i) => (
+                      <span key={f.triggeredAt + i} title={`${nameOf(slug)} · aviso del ${stDate(f.day)}`} style={{ position: 'absolute', left: `calc(${(days.indexOf(f.day) / Math.max(1, days.length - 1)) * 100}% - 7px)`, top: 1, width: 14, height: 14, borderRadius: '50%', background: 'var(--neg)' }} />
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <div style={{ display: 'flex', gap: 'var(--sp-3)' }}>
+                <span style={{ width: 150, flex: 'none' }} />
+                <div style={{ position: 'relative', flex: 1, height: 18 }}>
+                  {ticks.map((d) => <span key={d} className="mono" style={{ position: 'absolute', left: `${(days.indexOf(d) / Math.max(1, days.length - 1)) * 100}%`, transform: 'translateX(-50%)', fontSize: 'var(--fs-body-sm)', color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{stDate(d)}</span>)}
+                </div>
+              </div>
+            </div>
+          )}
+      </div>
+      <span style={{ fontSize: 'var(--fs-body-sm)', color: 'var(--text-2)' }}>Los niveles leen la parte negativa de cada tema en redes; «Atender» pide además 30 negativas o más. No cambian los avisos de crisis, que siguen saliendo por agencia.</span>
+    </React.Fragment>
+  );
+}
+
+// Envoltorio común: con lente, la pantalla por temas; sin él, la de agencias.
+function ExecThemesScreen({ period, title, Themes, Fallback, headlines }) {
+  const { data, loading, error } = useExecOverview(period);
+  if (!loading && !error && data && !data.citizen) return <Fallback period={period} />;
+  return (
+    <ExecStateWrap loading={loading} error={error} data={data} empty={data && (!data.agencies || data.agencies.length === 0)}>
+      {data && data.citizen && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
+          <ExecLensTotals data={data} />
+          {headlines && <ExecHeadlines lens={data.citizen} />}
+          <Themes data={data} />
+          <ExecAgencyStrip data={data} />
+        </div>
+      )}
+    </ExecStateWrap>
+  );
+}
+function TablaScreen({ period }) { return <ExecThemesScreen period={period} Themes={TablaTemas} Fallback={TablaAgenciasScreen} headlines />; }
+function SalaScreen({ period }) { return <ExecThemesScreen period={period} Themes={SalaTemas} Fallback={SalaAgenciasScreen} headlines />; }
+function RadarScreen({ period }) { return <ExecThemesScreen period={period} Themes={RadarTemas} Fallback={RadarAgenciasScreen} />; }
+
+// --------------------------------------------------------------------
+// TablaAgenciasScreen (respaldo sin lente) — ranking de salud digital (BHI desc)
+// --------------------------------------------------------------------
+function TablaAgenciasScreen({ period }) {
   const { data, loading, error } = useExecOverview(period);
   return (
     <ExecStateWrap loading={loading} error={error} data={data} empty={data && (!data.agencies || data.agencies.length === 0)}>
@@ -8966,7 +9450,7 @@ function TablaScreen({ period }) {
 // --------------------------------------------------------------------
 // SalaScreen — "sala de mando" (war room): strip + muro de tiles + actividad
 // --------------------------------------------------------------------
-function SalaScreen({ period }) {
+function SalaAgenciasScreen({ period }) {
   const { data, loading, error } = useExecOverview(period);
   return (
     <ExecStateWrap loading={loading} error={error} data={data} empty={data && (!data.agencies || data.agencies.length === 0)}>
@@ -9058,7 +9542,7 @@ function SalaScreen({ period }) {
 // --------------------------------------------------------------------
 // RadarScreen — sala situacional de crisis (3 columnas)
 // --------------------------------------------------------------------
-function RadarScreen({ period }) {
+function RadarAgenciasScreen({ period }) {
   const { data, loading, error } = useExecOverview(period);
   return (
     <ExecStateWrap loading={loading} error={error} data={data} empty={data && (!data.agencies || data.agencies.length === 0)}>

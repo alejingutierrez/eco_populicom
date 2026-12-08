@@ -98,6 +98,14 @@ export interface LensCategory {
   /** Lo mismo, solo entre personas. */
   peopleNet: number | null;
   emotion: { name: string; n: number } | null;
+  /** Las tres emociones más frecuentes (la primera es `emotion`). */
+  emotions: { name: string; n: number }[];
+  /** Publicaciones por tipo de voz: la barra de «quién publica». */
+  voices: Record<VoiceType, number>;
+  /** Publicaciones por día, alineadas con `CitizenLens.days`. */
+  daily: number[];
+  /** Publicaciones negativas por día. */
+  dailyNegative: number[];
   municipalities: { name: string; n: number }[];
   agencies: { slug: string; label: string; n: number }[];
   /** Publicaciones del periodo anterior; null si ese periodo no está cubierto entero. */
@@ -116,6 +124,8 @@ export interface LensComeback {
 export interface CitizenLens {
   startYmd: string;
   endYmd: string;
+  /** Los días de la ventana, en orden: el eje de `daily` y `dailyNegative`. */
+  days: string[];
   totals: {
     /** Publicaciones pertinentes en redes, una por recurso. */
     social: number;
@@ -136,11 +146,15 @@ interface Slot {
   pos: number; neg: number; peoplePos: number; peopleNeg: number;
   emotions: Map<string, number>;
   munis: Map<string, number>;
+  voices: Record<VoiceType, number>;
+  daily: Map<string, number>;
+  dailyNeg: Map<string, number>;
 }
 
 const newSlot = (): Slot => ({
   agencies: new Map(), seen: new Set(), n: 0, people: 0, interactions: 0,
   pos: 0, neg: 0, peoplePos: 0, peopleNeg: 0, emotions: new Map(), munis: new Map(),
+  voices: { propia: 0, institucion: 0, medio: 0, pagina: 0, persona: 0 }, daily: new Map(), dailyNeg: new Map(),
 });
 
 const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
@@ -193,12 +207,17 @@ export function buildCitizenLens(input: {
       s.interactions += r.interactions;
       const person = voice === 'persona';
       if (person) s.people += 1;
+      s.voices[voice] += 1;
+      bump(s.daily, r.day);
       if (r.sentiment === 'positivo') { s.pos += 1; if (person) s.peoplePos += 1; }
-      if (r.sentiment === 'negativo') { s.neg += 1; if (person) s.peopleNeg += 1; }
+      if (r.sentiment === 'negativo') { s.neg += 1; bump(s.dailyNeg, r.day); if (person) s.peopleNeg += 1; }
       for (const e of r.emotions) bump(s.emotions, e);
       for (const m of r.municipalities) bump(s.munis, m);
     }
   }
+
+  const days: string[] = [];
+  for (let d = startYmd; d <= endYmd && days.length < LENS_MAX_DAYS + 1; d = addDaysYmd(d, 1)) days.push(d);
 
   const byVoice: Record<VoiceType, number> = { propia: 0, institucion: 0, medio: 0, pagina: 0, persona: 0 };
   let interactions = 0;
@@ -218,6 +237,10 @@ export function buildCitizenLens(input: {
       net: netOf(s.pos, s.neg, s.n),
       peopleNet: netOf(s.peoplePos, s.peopleNeg, s.people),
       emotion: top(s.emotions, 1)[0] ?? null,
+      emotions: top(s.emotions, 3),
+      voices: s.voices,
+      daily: days.map((d) => s.daily.get(d) ?? 0),
+      dailyNegative: days.map((d) => s.dailyNeg.get(d) ?? 0),
       municipalities: top(s.munis, 3),
       agencies: [...s.agencies.entries()].sort((a, b) => b[1] - a[1])
         .map(([slug, n]) => ({ slug, label: AGENCY_SHORT_LABEL[slug] ?? slug.toUpperCase(), n })),
@@ -226,7 +249,7 @@ export function buildCitizenLens(input: {
   }).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
 
   return {
-    startYmd, endYmd,
+    startYmd, endYmd, days,
     totals: { social: all.size, people: byVoice.persona, byVoice, interactions, shared },
     categories,
     comebacks: input.comebacks ?? [],
