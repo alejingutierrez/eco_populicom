@@ -89,10 +89,15 @@ async function loadRoutes(captured: Q[]): Promise<Routes> {
   jest.doMock('@/lib/agency', () => ({
     resolveAgencyId: async () => 'agency-1',
     resolveAllowedAgencySlugs: async () => null,
+    resolveExecScope: async () => 'all',
+    execScopeFor: () => 'all',
     filterAgenciesForCaller: async (rows: unknown[]) => rows,
     listActiveAgencies: async () => [{ id: 'agency-1', slug: 'ddecpr' }],
   }));
-  jest.doMock('@/lib/auth/require-admin', () => ({ requireAuth: async () => ({ ok: true }) }));
+  jest.doMock('@/lib/auth/require-admin', () => ({
+    requireAuth: async () => ({ ok: true }),
+    requirePageAccess: async () => ({ ok: true }),
+  }));
   jest.doMock('@/lib/log', () => ({ log: { info: () => undefined, warn: () => undefined, error: () => undefined } }));
   /* eslint-disable @typescript-eslint/no-require-imports */
   return {

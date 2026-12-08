@@ -23,6 +23,8 @@ const PROTECTED_PATHS = [
   /^\/settings(\/.*)?$/,
   /^\/narrative(\/.*)?$/,
   /^\/exec(\/.*)?$/,
+  // Maqueta estática de la vista ejecutiva: se servía sin sesión.
+  /^\/exec-mockups(\/.*)?$/,
   /^\/api\/exec-overview(\/.*)?$/,
   /^\/api\/overview(\/.*)?$/,
   /^\/api\/eco-data(\/.*)?$/,
@@ -160,6 +162,8 @@ export const config = {
     '/narrative/:path*',
     '/exec/:path*',
     '/exec',
+    '/exec-mockups/:path*',
+    '/exec-mockups',
     '/overview',
     '/dashboard',
     '/mentions',

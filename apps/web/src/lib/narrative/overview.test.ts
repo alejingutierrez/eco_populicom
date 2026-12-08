@@ -4,7 +4,7 @@
  */
 import {
   processRows, firstMention, peak14, cajonStats, mondayOf, groupStories, findDuplicates,
-  distinctiveTerms, buildOverview, propagationRows,
+  distinctiveTerms, buildOverview, propagationRows, returnsOf,
   type RawMentionRow, type StoryCandidate, type NarrMeta, type OverviewInput,
 } from './overview';
 
@@ -269,5 +269,61 @@ describe('buildOverview', () => {
     expect(propagationRows(byNarr.get('n1')!)).toEqual([
       { d: '2026-09-24', t: '12:14', c: 0, s: 'n', e: 12, v: 'primerahora', m: 1, j: 0, o: 0, ti: expect.any(String), u: null },
     ]);
+  });
+});
+
+describe('returnsOf — temas que desaparecen y vuelven', () => {
+  const run = (from: string, n: number) => Array.from({ length: n }, (_, k) => ymd(from, k));
+
+  test('sin silencios largos no hay regresos', () => {
+    expect(returnsOf(run('2026-09-01', 10))).toEqual([]);
+    expect(returnsOf([])).toEqual([]);
+  });
+  test('14 días exactos de separación no cuentan; 15 sí', () => {
+    const base = run('2026-09-01', 3); // último: 3-sep
+    expect(returnsOf([...base, ...run('2026-09-17', 3)])).toEqual([]); // 14 días después
+    expect(returnsOf([...base, ...run('2026-09-18', 3)])).toEqual([
+      { day: '2026-09-18', silentFrom: '2026-09-04', silenceDays: 14 },
+    ]);
+  });
+  test('una mención suelta tras el silencio no es un regreso', () => {
+    expect(returnsOf([...run('2026-09-01', 3), '2026-10-20'])).toEqual([]);
+    // dos tampoco; la tercera dentro de 7 días sí
+    expect(returnsOf([...run('2026-09-01', 3), '2026-10-20', '2026-10-21'])).toEqual([]);
+    expect(returnsOf([...run('2026-09-01', 3), '2026-10-20', '2026-10-21', '2026-10-26'])).toHaveLength(1);
+  });
+  test('cuenta cada regreso por separado', () => {
+    const days = [...run('2026-06-01', 4), ...run('2026-08-01', 5), ...run('2026-11-10', 3)];
+    const r = returnsOf(days);
+    expect(r.map((x) => x.day)).toEqual(['2026-08-01', '2026-11-10']);
+    expect(r[0].silenceDays).toBe(57); // del 5-jun al 31-jul
+  });
+});
+
+describe('buildOverview — comebacks', () => {
+  const meta = (id: string, status: string): NarrMeta => ({
+    id, name: `Narrativa ${id}`, summary: null, status, keywords: [], created_at: '2026-06-01T12:00:00Z',
+    born_at: '2026-06-01T12:00:00Z', last_mention_at: null,
+  } as unknown as NarrMeta);
+  test('lista solo las que volvieron en los últimos 30 días, la más reciente primero', () => {
+    const end = '2026-11-30';
+    const mk = (nid: string, from: string, n: number) =>
+      Array.from({ length: n }, (_, k) => raw(nid, `${ymd(from, k)}T15:00:00Z`, { author: `Medio ${nid} ${k}`, domain: `m${nid}${k}.pr` }));
+    const rows = [
+      ...mk('a', '2026-08-01', 6), ...mk('a', '2026-11-20', 8),   // volvió el 20-nov
+      ...mk('b', '2026-07-01', 6), ...mk('b', '2026-11-25', 8),   // volvió el 25-nov
+      ...mk('c', '2026-06-01', 6), ...mk('c', '2026-09-01', 10),  // volvió en septiembre: fuera
+      ...mk('d', '2026-11-10', 15),                               // nunca calló
+    ];
+    const input: OverviewInput = {
+      agency: { slug: 'ddecpr', name: AG.agencyName }, endYmd: end, rows,
+      metas: [meta('a', 'revived'), meta('b', 'active'), meta('c', 'dormant'), meta('d', 'active')],
+      agencyNames: [], pairs: [], contextDays: [], statusCounts: [],
+    };
+    const out = buildOverview(input);
+    expect(out.comebacks).toEqual(['b', 'a']);
+    const a = out.narratives.find((n) => n.id === 'a')!;
+    expect(a.returns).toEqual([{ day: '2026-11-20', silentFrom: '2026-08-07', silenceDays: 105 }]);
+    expect(out.narratives.find((n) => n.id === 'd')!.returns).toEqual([]);
   });
 });

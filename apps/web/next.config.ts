@@ -19,6 +19,10 @@ const nextConfig: NextConfig = {
       { source: '/settings', destination: '/eco-prototype/index.html' },
       { source: '/narrative', destination: '/eco-prototype/index.html' },
       { source: '/narrative/:path*', destination: '/eco-prototype/index.html' },
+      // Vista de gabinete (Tabla / Sala / Radar). Faltaban: recargar o abrir un
+      // enlace directo a /exec/sala daba 404.
+      { source: '/exec', destination: '/eco-prototype/index.html' },
+      { source: '/exec/:path*', destination: '/eco-prototype/index.html' },
     ];
   },
 };

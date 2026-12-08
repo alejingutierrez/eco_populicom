@@ -124,6 +124,24 @@ export async function requireAlertsAccess(): Promise<Gate> {
   return { ok: true, user, role };
 }
 
+/**
+ * Gate por página para rutas que sirven UNA pantalla: usuario activo cuya
+ * lista de páginas incluya `key` (o esté vacía = todas). Lo usa la vista de
+ * gabinete con la página «exec».
+ */
+export async function requirePageAccess(key: string): Promise<Gate> {
+  const user = await getSession();
+  if (!user) {
+    return { ok: false, response: NextResponse.json({ error: 'unauthenticated' }, { status: 401 }) };
+  }
+  const { role, suspended, allowedPages } = await userStanding(user);
+  if (suspended) return { ok: false, response: suspendedResponse() };
+  if (!pageAllowed(allowedPages, key)) {
+    return { ok: false, response: NextResponse.json({ error: 'forbidden' }, { status: 403 }) };
+  }
+  return { ok: true, user, role };
+}
+
 /** Como requireAdmin pero acepta cualquier usuario autenticado. */
 export async function requireAuth(): Promise<
   | { ok: true; user: SessionUser }

@@ -193,6 +193,7 @@ export const handler = async (event: ClusterEvent = {}): Promise<{ statusCode: n
   await client.connect();
 
   try {
+    await ensureHistorySchema(client);
     const agencies = await fetchActiveAgencies(client, event.agencySlug);
     console.log(`[narrative-cluster] processing ${agencies.length} agencies`);
 
@@ -676,6 +677,19 @@ async function spawnNarrativesFromCandidates(
       );
       const narrativeId = insertRes.rows[0].id;
 
+      // Linaje: si se parece a una narrativa apagada demasiado vieja para
+      // revivir, se anota como posible regreso de aquella. No mueve menciones
+      // ni cambia estados; un fallo aquí no impide que la narrativa nazca.
+      try {
+        const prior = await findPossibleRevival(client, agency.id, narrativeId, centroidLit);
+        if (prior) {
+          await client.query(`UPDATE narratives SET revives_narrative_id = $1 WHERE id = $2`, [prior.id, narrativeId]);
+          console.log(`[${agency.slug}] posible regreso: ${narrativeId} de ${prior.id} (sim=${prior.similarity.toFixed(3)})`);
+        }
+      } catch (err) {
+        console.warn(`[${agency.slug}] linaje no evaluado para ${narrativeId}`, (err as Error).message);
+      }
+
       // Inserta narrative_mentions y prepara delete de candidates
       const mentionIds: string[] = [];
       for (const p of cluster) {
@@ -858,6 +872,89 @@ async function mergeTwinNarratives(
   return merged;
 }
 
+/**
+ * Historial de estados y linaje de narrativas (C4, dic-2026). La tabla
+ * `narratives` solo guarda el estado ACTUAL: «revived» dura mientras hay
+ * actividad y después se pierde, así que no se podía decir cuándo se apagó una
+ * narrativa ni cuántas veces volvió. El lambda crea lo que necesita, igual que
+ * `crisis_episodes` en eco-metrics-calculator: `exec-write` de eco-migration
+ * no acepta DDL. Es idempotente y, si el rol no puede crear, el agrupador
+ * sigue sin historial en vez de fallar.
+ */
+let historySchemaReady = false;
+async function ensureHistorySchema(client: import('pg').Client): Promise<void> {
+  if (historySchemaReady) return;
+  try {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS narrative_status_events (
+        id           bigserial PRIMARY KEY,
+        narrative_id uuid NOT NULL REFERENCES narratives(id) ON DELETE CASCADE,
+        agency_id    uuid NOT NULL,
+        from_status  varchar(16),
+        to_status    varchar(16) NOT NULL,
+        changed_at   timestamptz NOT NULL DEFAULT NOW()
+      )`);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_narrative_status_events_narrative
+                          ON narrative_status_events (narrative_id, changed_at)`);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_narrative_status_events_agency
+                          ON narrative_status_events (agency_id, changed_at)`);
+    await client.query(`ALTER TABLE narratives ADD COLUMN IF NOT EXISTS revives_narrative_id uuid`);
+    historySchemaReady = true;
+  } catch (err) {
+    console.warn('[narrative-cluster] historial de estados no disponible', (err as Error).message);
+  }
+}
+
+async function recordStatusChange(
+  client: import('pg').Client,
+  agencyId: string,
+  narrativeId: string,
+  from: string | null,
+  to: string,
+): Promise<void> {
+  if (!historySchemaReady) return;
+  try {
+    await client.query(
+      `INSERT INTO narrative_status_events (narrative_id, agency_id, from_status, to_status)
+       VALUES ($1, $2, $3, $4)`,
+      [narrativeId, agencyId, from, to],
+    );
+  } catch (err) {
+    console.warn(`[narrative-cluster] no se guardó el cambio de estado de ${narrativeId}`, (err as Error).message);
+  }
+}
+
+/**
+ * La narrativa apagada más parecida a un centroide, entre las que ya NO pueden
+ * revivir (última mención anterior a REVIVE_WINDOW_DAYS). Mismo umbral que
+ * revivir: es la misma pregunta, hecha más tarde.
+ */
+async function findPossibleRevival(
+  client: import('pg').Client,
+  agencyId: string,
+  narrativeId: string,
+  centroidLit: string,
+): Promise<{ id: string; similarity: number } | null> {
+  if (!historySchemaReady) return null;
+  const r = await client.query<{ id: string; similarity: string }>(
+    `SELECT id, (1 - (centroid <=> $1::vector)) AS similarity
+       FROM narratives
+      WHERE agency_id = $2
+        AND id <> $3
+        AND status = 'dormant'
+        AND merged_into_id IS NULL
+        AND centroid IS NOT NULL
+        AND last_mention_at < NOW() - ($4::int * INTERVAL '1 day')
+      ORDER BY centroid <=> $1::vector
+      LIMIT 1`,
+    [centroidLit, agencyId, narrativeId, REVIVE_WINDOW_DAYS],
+  );
+  const row = r.rows[0];
+  if (!row) return null;
+  const similarity = Number(row.similarity);
+  return similarity >= REVIVE_THRESHOLD ? { id: row.id, similarity } : null;
+}
+
 async function updateLifecycleStates(
   client: import('pg').Client,
   agency: Agency,
@@ -940,6 +1037,7 @@ async function updateLifecycleStates(
 
     await client.query(sql, [result.status, Number(row.velocity_24h), row.id]);
     if (result.status !== row.status) {
+      await recordStatusChange(client, agency.id, row.id, row.status, result.status);
       console.log(`[${agency.slug}] lifecycle: ${row.id} ${row.status} → ${result.status}`);
     }
     updated += 1;

@@ -237,6 +237,37 @@ export async function resolveAllowedAgencySlugs(): Promise<string[] | null> {
 }
 
 /**
+ * Agencia que da entrada a la vista de gabinete (Tabla / Sala / Radar) a quien
+ * no es staff. Decisión del 8-dic-2026: entra quien ya tiene la agencia de la
+ * Gobernadora, y ve el gabinete solo de las agencias que ya tiene asignadas.
+ */
+export const EXEC_ANCHOR_AGENCY = 'gobernadora';
+
+/**
+ * Alcance de la vista de gabinete a partir de `resolveAllowedAgencySlugs()`:
+ *   - `null` (ve todas)                       → 'all'
+ *   - lista con la agencia ancla y otra más   → esa lista
+ *   - cualquier otra cosa                     → null (sin gabinete)
+ * Con una sola agencia no hay gabinete que mostrar: es su tablero normal.
+ */
+export function execScopeFor(allowedSlugs: string[] | null): 'all' | string[] | null {
+  if (allowedSlugs === null) return 'all';
+  if (allowedSlugs.length < 2 || !allowedSlugs.includes(EXEC_ANCHOR_AGENCY)) return null;
+  return allowedSlugs;
+}
+
+/**
+ * Alcance de gabinete del llamante. Sin sesión no hay gabinete: aquí, al revés
+ * que en las lecturas públicas, `null` de `resolveAllowedAgencySlugs` no puede
+ * leerse como «ve todas».
+ */
+export async function resolveExecScope(): Promise<'all' | string[] | null> {
+  const { sub, email } = await sessionFromHeaders();
+  if (!sub && !email) return null;
+  return execScopeFor(await resolveAllowedAgencySlugs());
+}
+
+/**
  * Quita de una lista de agencias las restringidas que el llamante no puede ver.
  * Va aparte de `resolveAllowedAgencySlugs` porque ese contrato usa `null` para
  * "ve todas" y, con agencias restringidas, "todas" ya no es todas: las rutas que
