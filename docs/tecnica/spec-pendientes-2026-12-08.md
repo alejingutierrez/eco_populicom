@@ -6,6 +6,23 @@ Cubre los cuatro pendientes a nombre de Alejandro: alertas y datos, dashboard de
 
 **Fuentes.** Proyecto ECHO en Asana (leído el 8-dic), `main` de los dos repos y lectura del código. **No hubo consulta a producción**: la sesión donde se escribió no tiene credenciales de AWS válidas ni acceso a Notion. Todo lo que aquí se afirma sobre el comportamiento sale del código; lo que hay que medir en producción está marcado como «por medir» y es el primer paso de cada paquete.
 
+## 0. Estado al cierre del 8-dic
+
+| Paquete | Estado |
+|---|---|
+| A1, A2 · backtest y etiquetado | Hecho en los dos productos (`backtest-alertas-eco-2026-12.md`; en BrandIQ, `docs/backtest-alertas-2026-12.md`). Falta la revisión de Alejandro de las etiquetas. |
+| A3 · umbral sugerido | **No se construyó.** La regla `max(0.40, p90)` sale peor que 0.40 con las etiquetas (en DF perdería 7 de 13 avisos merecidos). Queda una decisión: alargar la espera del reaviso dentro de un episodio abierto y revisar `severity_min`. |
+| A4 · reglas por mención relativas | Sin objeto en ECO: no existe ninguna regla por mención. |
+| A5 · BrandIQ | Revisión hecha. En producción: piso del umbral (0.25) y banda del aviso según su regla. Quedan por decidir los cambios que mueven cuándo se avisa. |
+| B2 · auditoría | Hecha (`auditoria-30-90-eco-2026-12.md`; BrandIQ, `docs/auditoria-30-90-2026-12.md`). |
+| B3, B4 · arreglos y rótulos | En producción en los dos productos (ECO: PR 203 y `eco-ai-tasks`). |
+| C1, C4 | En producción (PR 201 y `eco-narrative-cluster`). El linaje aún no se pinta. |
+| C2, C3 · lente ciudadano | En producción (PR 202). Las categorías viven en código, no en una tabla. |
+| C5 · prueba con una cuenta de cliente | Pendiente: ningún usuario del cliente tiene hoy Gobernadora y otra agencia. |
+| D1 · Notion | Bloqueado: el espacio alcanzó el límite de bloques de su plan. El texto está en `notion-registro-de-cambios-2026-12-08.md`. |
+| D3 · revisión quincenal | Tarea creada en Asana para el 22-dic; la repetición hay que fijarla a mano. |
+| E · RACI y onboarding | Propuesto; espera aprobación, horario y guardia. |
+
 ## 1. Estado al 8-dic
 
 | Pendiente | Tarea en Asana | Hecho | Falta |
