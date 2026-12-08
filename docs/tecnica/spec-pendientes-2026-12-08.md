@@ -1,6 +1,6 @@
 # Spec · Cuatro pendientes de la reunión (8-dic-2026)
 
-Versión 0.1 · 8-dic-2026 · Borrador para visto bueno. Nada de este documento está implementado.
+Versión 0.2 · 8-dic-2026 · Con las decisiones del 8-dic (sección 7). Nada de este documento está implementado.
 
 Cubre los cuatro pendientes a nombre de Alejandro: alertas y datos, dashboard de gobierno, documento técnico y apoyo técnico. Vale para ECO (este repo) y, donde se indica, para BrandIQ.
 
@@ -32,10 +32,10 @@ Cubre los cuatro pendientes a nombre de Alejandro: alertas y datos, dashboard de
   2. simula el evaluador con su espera y, en ECO, con los episodios, para una rejilla de umbrales (0.30 a 0.60);
   3. cruza con `alert_history` y `crisis_episodes` lo que de verdad se envió;
   4. entrega por cuenta: p50, p75, p90 y p95 del valor diario, avisos que habría habido con cada umbral, días seguidos sobre el umbral y la lista de días que dispararon.
-- **A2. Revisión con una persona.** La lista de días de A1 se etiqueta «merecía aviso / no» (Carla). Sin esa etiqueta el backtest solo dice cuántos avisos, no si sobran o faltan. Se anotan también los días que se recuerdan como crisis y no avisaron.
+- **A2. Etiquetado.** La lista de días de A1 se etiqueta «merecía aviso / no» con la regla de la sección 7; lo hace el agente y lo revisa Alejandro. Sin esa etiqueta el backtest solo dice cuántos avisos, no si sobran o faltan. Se anotan también los días que se recuerdan como crisis y no avisaron.
 - **A3. Umbral sugerido por cuenta.** Regla propuesta: `max(0.40, p90 del valor diario)`, con tope en 0.55; «Crisis» (0.60) queda fijo para todos. Nunca baja de 0.40 sin una decisión escrita. Se guarda en la regla de la cuenta con la fecha y la muestra con que se calculó, y la pantalla de Alertas lo enseña junto al valor actual («sugerido 0.46, calculado el 8-dic sobre 150 días»). No se aplica solo: lo acepta una persona.
 - **A4. Reglas por mención, relativas.** `volume_spike` pasa a expresarse como múltiplo de lo usual de la cuenta en esa franja, con un piso absoluto. Se decide tras ver en A1 cuántas veces disparó cada regla por cuenta.
-- **A5. BrandIQ.** Mismo backtest y misma regla. Portar los episodios de ECO (reaviso con contexto y cierre) queda como decisión D2; portar la fórmula V5 queda fuera de este paquete.
+- **A5. BrandIQ.** Mismo backtest y misma regla. Portar los episodios de ECO (reaviso con contexto y cierre) queda para después de calibrar (sección 7); portar la fórmula V5 queda fuera de este paquete.
 - **A6. Recalibración.** Se repite cada trimestre y al dar de alta una cuenta, cuando tenga 60 días de datos. Entra en el RACI (sección 6).
 
 ### Aceptación
@@ -63,14 +63,14 @@ Como no hay caso anotado, el paquete es una auditoría. La lectura del código d
 
 ### Qué se hace
 
-- **B1. Pedir el caso.** Preguntar a Carla qué cuenta, qué pantalla y qué cifra o texto. Un solo caso ordena la tabla.
+- **B1. Caso de trabajo.** DF en ECO y Banco Popular en BrandIQ, Overview a 30 y 90 días (sección 7).
 - **B2. Auditoría con datos.** Un script de solo lectura por repo que, por cuenta y para 30 y 90 días, saque: ventana efectiva de cada pantalla, totales, neto, riesgo y salud con sus bases, fecha y motor del texto guardado, y cobertura del periodo anterior. Entrega una tabla «coincide / difiere por diseño / difiere por error».
 - **B3. Arreglos.** Cada fila «por error» es un PR pequeño con su prueba. Los que ya se ven venir: guarda de periodo anterior en ECO (2), una sola función de ventana en ECO (5), universo en el resumen ejecutivo (6), tope de 600 en BrandIQ (7), calibración por largo de ventana o rótulo que lo diga (4).
 - **B4. Lo que difiere por diseño se rotula.** Nota corta en la pantalla o en la ayuda: contra qué se compara cada ventana.
 
 ### Aceptación
 
-- Tabla de B2 publicada, con el caso de Carla explicado.
+- Tabla de B2 publicada, con el caso de trabajo explicado.
 - Cero filas «por error» abiertas sin PR o sin decisión.
 - Una prueba automática por arreglo.
 
@@ -118,7 +118,7 @@ C1 primero (es lo pedido por la Gobernadora y es pequeño), luego C4 (no depende
 
 ### Riesgos
 
-- El mapa de tópicos a categorías es criterio editorial: lo valida Carla.
+- El mapa de tópicos a categorías es criterio editorial: lo propone el agente y lo revisa Alejandro.
 - El regreso de un tema puede ser en realidad una narrativa nueva; por eso el linaje se muestra como «posible regreso» cuando viene por similitud.
 - AAA y SGPR no reciben datos y DF depende en parte de exportes: el lente debe decir hasta cuándo hay datos de cada agencia.
 
@@ -134,7 +134,7 @@ C1 primero (es lo pedido por la Gobernadora y es pequeño), luego C4 (no depende
   - **Seguridad:** verificación de la firma de sesión y reportes aislados por agencia.
   - **Datos:** nuevo Secretario del DDEC en búsqueda y tópico.
   - **BrandIQ:** T-Mobile como cuarta marca, Oriental como marca propia, competencia cruzada, riesgo y salud leídos contra la propia marca, pausa de recogida por marca.
-- **D2. Dónde se escribe.** Directo en Notion si el conector funciona en la sesión; si no, el texto queda en `docs/tecnica/` listo para pegar.
+- **D2. Dónde se escribe.** En Notion, como página «14. Registro de cambios» bajo «Documentación Técnica». Mientras el espacio esté en su límite de bloques, el texto queda en `docs/tecnica/` listo para pegar.
 - **D3. Cadencia.** Cada dos lunes, empezando el 22-dic. Una tarea recurrente en Asana y una rutina fija: listar los PR mergeados en los dos repos desde la última revisión, agruparlos por área, redactar y actualizar. A partir del onboarding lo prepara Sebastián y lo aprueba Alejandro.
 
 ### Aceptación
@@ -208,16 +208,30 @@ Rotar credenciales, borrar datos o búsquedas, cambiar una búsqueda de Brandwat
 - **Horas adicionales:** incidente abierto más de dos horas, ausencia de Alejandro, alta de una cuenta nueva, carga histórica o reproceso, semana previa a una presentación a cliente.
 - **Escalamiento a Alejandro:** cualquier alarma de datos que dure más de 30 minutos, cualquier correo a cliente con un error, cualquier cosa de la lista «qué no hace».
 
-**Por definir (decisión D4):** horas semanales base, horario, si hay guardia fuera de horario y desde qué fecha empieza. Supuesto de trabajo mientras tanto: 10 horas por semana en la fase 1 y 15 desde la fase 2.
+**Horas:** hasta 25 por semana (10 de operación y documentación, 10 de backlog y arreglos, 5 de reserva). Empieza cuando el equipo lo indique. Por definir: horario y si hay guardia fuera de horario.
 
-## 7. Decisiones que necesito
+## 7. Decisiones
 
-- **D1. Quién etiqueta** los días del backtest de alertas (A2) y valida el mapa de categorías ciudadanas (C2). Propongo a Carla.
-- **D2. BrandIQ:** ¿se portan los episodios de crisis de ECO (reaviso y cierre) dentro de este trabajo o después?
-- **D3. Caso de 30 contra 90:** cuenta, pantalla y cifra que se vio (B1).
-- **D4. Sebastián:** horas semanales, fecha de inicio, si tendrá guardia y si recibe acceso de escritura a producción en la fase 3.
-- **D5. Acceso del cliente al gabinete:** quién de la oficina de la Gobernadora entra y a qué agencias.
-- **D6. Acceso a producción y a Notion** desde las sesiones en la nube: credenciales de solo lectura de AWS en el entorno y conector de Notion. Sin eso, A1 y B2 se corren desde la máquina de Alejandro.
+Tomadas por Alejandro el 8-dic:
+
+- **Caso de 30 contra 90 (B1):** no hay caso anotado; lo elige quien hace la auditoría. Caso de trabajo: DF en ECO y Banco Popular en BrandIQ, Overview a 30 y a 90 días, empezando por el texto del periodo, el riesgo de crisis y los cambios contra el periodo anterior (filas 1 a 4 de la tabla).
+- **Quién etiqueta (A2):** el etiquetado de los días del backtest lo hace el agente, leyendo las menciones de cada día y con una regla escrita de antemano. Alejandro revisa el resultado. Lo mismo para el mapa de tópicos a categorías ciudadanas (C2).
+- **BrandIQ (A5):** antes de calibrar, revisión de los datos de cada marca contra lo que debería haber sido crisis y lo que no; el umbral sale de esa revisión. Portar los episodios queda para después de calibrar.
+- **Sebastián:** hasta 25 horas por semana, con inicio cuando el equipo lo indique. Reparto propuesto: 10 h de operación diaria y documentación, 10 h de backlog y arreglos, 5 h de reserva para incidentes y cargas.
+- **Gabinete para el cliente (C1):** sin datos ni búsquedas nuevas. Entra quien ya tiene acceso a la agencia Gobernadora, y ve el gabinete solo de las agencias que ya tiene asignadas; el personal de Populicom sigue viendo todas. No se crean usuarios nuevos en este paso. El lente ciudadano (C2, C3) se arma solo con lo que ya se recoge.
+
+Regla de etiquetado para A2 (un día «merecía aviso» si cumple al menos una):
+
+1. un hecho nuevo y negativo sobre la cuenta, recogido por dos o más medios;
+2. una figura pública o una institución que la señala (legislatura, tribunal, contralor, gremio);
+3. una queja que se repite en ciudadanía por encima de lo usual durante dos días o más.
+
+No merece aviso: volumen alto por una nota neutral o positiva, ruido de pertinencia baja, o la repetición de un asunto ya avisado dentro del mismo episodio.
+
+Abiertas:
+
+- **Acceso a producción desde las sesiones en la nube.** Las credenciales de AWS del entorno son un marcador, no una llave válida: AWS las rechaza. Sin eso no se pueden correr A1, A2, B2 ni la revisión de BrandIQ. Opciones: guardar una llave de solo lectura en el entorno de la nube, o correr los scripts desde una sesión local.
+- **Notion.** El conector ya funciona, pero el espacio alcanzó el límite de bloques de su plan y no admite contenido nuevo. El texto de la revisión del 8-dic está en `docs/tecnica/notion-registro-de-cambios-2026-12-08.md`.
 
 ## 8. Orden propuesto
 
