@@ -1358,6 +1358,14 @@
         qs.set('from', fromCustom);
         qs.set('to', toCustom);
       }
+      // Con «Todas las agencias» la pantalla que se va a pintar es el gabinete:
+      // se pide YA, a la vez que eco-data, para que el servidor lo tenga
+      // calculado (lo guarda un minuto) cuando la pantalla lo pida. Antes iban
+      // en fila: unos 5 s de eco-data y después de 2 a 5 s del gabinete.
+      if (agency === '__all__') {
+        const eq = new URLSearchParams(qs); eq.delete('agency');
+        fetch('/api/exec-overview?' + eq.toString(), { cache: 'no-store', credentials: 'same-origin' }).catch(() => {});
+      }
       const res = await fetch('/api/eco-data?' + qs.toString(), { cache: 'no-store', credentials: 'same-origin' });
       if (res.ok) {
         window.ECO_DATA_REMOTE = await res.json();
@@ -1471,7 +1479,7 @@
     for (const f of files) {
       await new Promise((resolve, reject) => {
         const s = document.createElement('script');
-        s.src = base + '/' + f + '?v=prodc112';
+        s.src = base + '/' + f + '?v=prodc113';
         s.async = false;
         s.onload = resolve;
         s.onerror = () => {
