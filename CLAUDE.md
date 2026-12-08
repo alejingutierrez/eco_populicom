@@ -521,6 +521,39 @@ aws lambda invoke --function-name eco-weekly-report \
 dirigido (`"trigger":"test"` + `recipients`) tampoco marca la fila: solo el
 barrido programado lo hace.
 
+## Vista de gabinete y lente ciudadano (dic 2026)
+
+- **Quién entra** (`execScopeFor` en `apps/web/src/lib/agency.ts`): el staff ve
+  todas las agencias; un usuario del cliente entra solo si tiene asignada la
+  agencia `gobernadora` y alguna más, y ve el gabinete de LAS SUYAS. Además
+  necesita la página `exec` (`users.allowed_pages` vacía = todas). El 8-dic-2026
+  ningún usuario del cliente cumplía la condición: para abrirle el gabinete a
+  alguien hay que asignarle Gobernadora y las demás agencias en Configuración →
+  Usuarios. `/api/exec-overview` repite los dos cortes.
+- **Lente ciudadano** (`apps/web/src/lib/exec/citizen-lens.ts`, campo `citizen`
+  de `/api/exec-overview`, bloque bajo Tabla y Sala): la conversación en REDES
+  por categoría ciudadana, misma ventana y mismo alcance que el gabinete; solo
+  en ventanas de hasta 92 días. Abre con el denominador porque «redes» no es
+  «la gente»: en 30 días, de 2.865 publicaciones 362 eran de personas y 1.654
+  de medios. Cuenta una vez la publicación que está en dos agencias (por
+  `bw_resource_id`) y no devuelve autores.
+- **Las categorías viven en código** (`citizen-categories.ts`): un mapa escrito
+  a mano de cada tópico de agencia a una categoría. Al añadir o renombrar un
+  tópico, o al dar de alta una agencia, hay que añadirlo ahí y en la lista de la
+  prueba; si no, cae en «Otros asuntos».
+- **Temas que vuelven**: `returnsOf` (`lib/narrative/overview.ts`) los calcula
+  de las fechas de las menciones (más de 14 días de silencio y 3 o más en una
+  semana). El historial de estados (`narrative_status_events`) y el posible
+  linaje (`narratives.revives_narrative_id`) los escribe `eco-narrative-cluster`
+  desde el 8-dic-2026; todavía no se pintan.
+- **La SPA se sirve precompilada** (`/eco-prototype/dist`, la genera
+  `apps/web/scripts/compile-prototype.js` en el `prebuild`) con un sello de
+  caché en `index.html` (`?v=prodcNNN`): súbelo al tocar cualquier `.js` de
+  `eco-prototype`.
+- **Typecheck en un worktree**: además de `infra/node_modules/@eco`, hace falta
+  el mismo override en `apps/web`, `packages/*` y `scripts`, o `tsc` resuelve
+  `@eco/shared` al monorepo principal (viejo) y da cientos de errores falsos.
+
 ## Pantalla de Alertas (COR-04, nov 2026)
 
 - **Quién la ve**: ya no hay lista de correos. `requireAlertsAccess` deja pasar
