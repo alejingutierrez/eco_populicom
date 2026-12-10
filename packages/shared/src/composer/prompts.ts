@@ -33,14 +33,17 @@ import { LITERAL_VERBS, VETOED_PHRASES } from './vetoed';
  *         (`overview`, `scorecard`, `light`) NO cambian: mismos prompts y
  *         mismos esquemas (lo fija `frozen-profiles.test.ts`).
  */
-export const COMPOSER_PROMPT_VERSION = 'composer-prompts-v2.0';
+export const COMPOSER_PROMPT_VERSION = 'composer-prompts-v2.1';
 /**
  * Versión del motor (columna `composer_version`, varchar(24)).
  *   2.0.0  modo editorial en los perfiles de correo: campos nuevos del
  *          borrador, QA por código `cifra_en_prosa`, atención todo o nada,
  *          asuntos posicionales y reemplazos deterministas sin cifras.
+ *   2.1.0  verificador final: corrige el titular señalado (corrección mínima
+ *          o determinista) y quita la oración que dependía de una quitada
+ *          también fuera del modo editorial.
  */
-export const COMPOSER_VERSION = 'composer-2.0.0';
+export const COMPOSER_VERSION = 'composer-2.1.0';
 
 /** Regla CIFRAS del equipo en los perfiles de la web: toda cifra sale de un marcador. */
 const TEAM_FIGURES_RULE = '- CIFRAS: no escribas cifras propias. Todo número sale de un marcador {{id}} de la lista de hechos. No cuentes comentarios a ojo («al menos seis», «decenas»): usa «un usuario», «algunos» (2 o más), «varios» (3 o más), «muchos» (solo si la muestra lo respalda con 8 o más) según las muestras citadas, o un marcador de hechos.';

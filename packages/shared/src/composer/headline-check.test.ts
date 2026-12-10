@@ -293,5 +293,5 @@ test('compose: un titular limpio no cambia y no hace correr al corrector', async
   const r = await compose('daily', fixtureInput(), { llm, ...fast });
   assert.deepEqual(calls.map((c) => c.role), ['analyst', 'writer', 'qa', 'verifier']);
   assert.deepEqual(r.composition.safetyNetLog, []);
-  assert.equal(r.composition.composerVersion, 'composer-2.0.0');
+  assert.equal(r.composition.composerVersion, 'composer-2.1.0');
 });
