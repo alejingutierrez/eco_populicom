@@ -172,8 +172,8 @@ describe('contexto y reglas para los roles', () => {
   });
 
   test('las versiones del motor y de los prompts subieron', () => {
-    expect(COMPOSER_VERSION).toBe('composer-2.0.0');
-    expect(COMPOSER_PROMPT_VERSION).toBe('composer-prompts-v2.0');
+    expect(COMPOSER_VERSION).toBe('composer-2.1.0');
+    expect(COMPOSER_PROMPT_VERSION).toBe('composer-prompts-v2.1');
   });
 });
 
@@ -278,7 +278,7 @@ describe('compose con nivel y asuntos', () => {
     expect(r.final.paragraph).toBe('El volumen del día bajó 47 % respecto al jueves; a 14 días el 65 % de las menciones es negativo y a 28 días el 65 %. El asunto de los contratos de ADSEF lleva 26 días abierto.');
     expect(r.composition.warnings).toEqual([]);
     expect(r.composition.residualCodeProblems).toEqual([]);
-    expect(r.composition.composerVersion).toBe('composer-2.0.0');
+    expect(r.composition.composerVersion).toBe('composer-2.1.0');
   });
 
   test('si el corrector no lo arregla, el código añade el nivel y lo deja archivado', async () => {
