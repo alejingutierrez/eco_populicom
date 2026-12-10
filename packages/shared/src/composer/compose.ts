@@ -326,7 +326,15 @@ export async function compose(
           }, models.verifier, profile.maxTokens.verifier);
           calls.push(v.record);
           if (v.value) {
-            const applied = applyVerifierFindings(final, v.value, { editorial });
+            const base = final;
+            const applied = applyVerifierFindings(final, v.value, {
+              editorial,
+              headline: {
+                accepts: (h) => hardHeadlineDefects(headlineDefects(h, { ...headlineCtx, body: base })).length === 0
+                  && hardDefects(lintDraft({ ...base, headline: h }, lintCtx)).every((d) => d.where !== 'titular'),
+                fallback: deterministicHeadline(pkg, profile.scope, det),
+              },
+            });
             final = applied.draft;
             if (!stripTags(final.paragraph).trim()) {
               // En un correo editorial, lo que el verificador quitó no se repone con

@@ -116,8 +116,8 @@ export function splitLead(text: string): { lead: string; rest: string } | null {
  * la primera oración de un insight, el correo decía solo «Lo informaron Jay
  * Fonseca, Jugando Pelota Dura, Notiséis WIPR y Foro Noticioso.»).
  */
-const DEPENDENT_START_RE = /^[«"“'‘(]?(?:(?:Lo|La|Los|Las)\s+(?:(?:inform|public|report|reseñ|difund|cubr|confirm|cit|anunci|señal|recog|compart|retom|replic|divulg|coment)(?:ó|aron|ió|ieron)|dijo|dijeron|hizo|hicieron)|(?:Ese|Esa|Esos|Esas|Dicho|Dicha|Dichos|Dichas|Esto|Eso|Ello)(?![\p{L}])|(?:Este|Esta|Estos|Estas)\s+(?!semana|mes|año|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|fin\s)|(?:También|Además|Asimismo|Tampoco|Igualmente|Luego|Después|Posteriormente|Allí|Ahí)(?![\p{L}])|(?:Por su parte|A su vez|En respuesta|Sin embargo|No obstante|Por ello|Por eso|Al respecto|Más tarde|El mismo día)(?![\p{L}]))/u;
-const DEPENDENT_INSIDE_RE = /(?<![\p{L}])(?:es[ea]\s+mism[oa]\s+(?:d[ií]a|semana|tarde|noche|mañana|fecha)|ese\s+d[ií]a|esa\s+(?:misma\s+)?(?:semana|fecha))(?![\p{L}])/iu;
+const DEPENDENT_START_RE = /^[«"“'‘(]?(?:(?:Lo|La|Los|Las)\s+(?:(?:inform|public|report|reseñ|difund|cubr|confirm|cit|anunci|señal|recog|compart|retom|replic|divulg|coment)(?:ó|aron|ió|ieron)|dijo|dijeron|hizo|hicieron)|(?:El|La)\s+(?:asunto|tema|caso)\s+(?:lleva|llevaba|registr|acumul|suma|sigue)|(?:La otra|El otro|Las otras|Los otros)(?![\p{L}])|(?:Ese|Esa|Esos|Esas|Dicho|Dicha|Dichos|Dichas|Esto|Eso|Ello)(?![\p{L}])|(?:Este|Esta|Estos|Estas)\s+(?!semana|mes|año|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|fin\s)|(?:También|Además|Asimismo|Tampoco|Igualmente|Luego|Después|Posteriormente|Allí|Ahí)(?![\p{L}])|(?:Por su parte|A su vez|En respuesta|Sin embargo|No obstante|Por ello|Por eso|Al respecto|Más tarde|El mismo día)(?![\p{L}]))/u;
+const DEPENDENT_INSIDE_RE = /(?<![\p{L}])(?:(?:lo|la|los|las)\s+(?:cubr|inform|report|reseñ|difund|public|coment|recog|retom|replic)(?:ió|ieron|ó|aron)(?:\s+ampliamente)?\s*[.!?…]?\s*$|es[ea]\s+mism[oa]\s+(?:d[ií]a|semana|tarde|noche|mañana|fecha)|ese\s+d[ií]a|esa\s+(?:misma\s+)?(?:semana|fecha))(?![\p{L}])/iu;
 
 export function dependsOnPreviousSentence(sentence: string): boolean {
   const t = stripTags(sentence ?? '').trim();
@@ -131,6 +131,13 @@ export interface PruneOptions {
    * un titular sin texto, o un texto sin su titular, no es una viñeta.
    */
   editorial?: boolean;
+  /**
+   * Quita también la oración que se apoyaba en una que se quitó, aunque el
+   * bloque no sea editorial. La usa el verificador final: en la muestra del 3
+   * al 10-dic-2026 dejó 5 bloques con una frase suelta («El asunto lleva 31
+   * días abierto.», «Esas publicaciones se registraron…»).
+   */
+  dropDependents?: boolean;
 }
 
 export interface PruneResult {
@@ -177,7 +184,7 @@ export function pruneSentences(
   splitSentences(body).forEach((s, i) => {
     let reasons = reasonsOf(s, i, body);
     // Editorial: la oración que se apoyaba en una que se quitó sale con ella.
-    if (opts.editorial && !reasons.length && prevRemoved && dependsOnPreviousSentence(s)) {
+    if ((opts.editorial || opts.dropDependents) && !reasons.length && prevRemoved && dependsOnPreviousSentence(s)) {
       reasons = [{ where: prevRemoved[0].where, type: 'bloque_fuera_de_forma', quote: 'la oración dependía de la anterior, que se quitó', severity: 'hard' }];
     }
     prevRemoved = reasons.length ? reasons : null;

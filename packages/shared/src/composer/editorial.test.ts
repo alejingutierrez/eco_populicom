@@ -615,8 +615,8 @@ test('reemplazos deterministas de un correo editorial: sin conteos', () => {
 // ------------------------------------------------------------------ prompts
 
 test('prompts: regla de cifras, excepción a la regla 07 y versiones', () => {
-  assert.equal(COMPOSER_PROMPT_VERSION, 'composer-prompts-v2.0');
-  assert.equal(COMPOSER_VERSION, 'composer-2.0.0');
+  assert.equal(COMPOSER_PROMPT_VERSION, 'composer-prompts-v2.1');
+  assert.equal(COMPOSER_VERSION, 'composer-2.1.0');
   assert.ok(COMPOSER_VERSION.length <= 24);
   // Las reglas del equipo de la web no cambian; las del correo cambian solo la de cifras.
   assert.equal(buildTeamRules(), COMPOSER_TEAM_RULES);
@@ -714,7 +714,7 @@ test('compose diario: del borrador lleno de cifras sale un texto sin conteos, co
   assert.match(calls[3].user, /defecto de código 'cifra_en_prosa'/);
   // El archivo conserva los borradores con sus bloques nuevos.
   assert.equal(r.composition.draft1Raw?.deck, VOLUMETRIC.deck);
-  assert.equal(r.composition.composerVersion, 'composer-2.0.0');
+  assert.equal(r.composition.composerVersion, 'composer-2.1.0');
   assert.ok(r.composition.safetyNetLog.some((l) => l.action === 'parrafo_reemplazado' && l.after === f.paragraph));
 
   // Lo que se le manda a cada rol.

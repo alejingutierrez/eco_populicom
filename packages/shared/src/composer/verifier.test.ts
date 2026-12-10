@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { compose } from './compose';
 import { fixtureInput } from './test-fixtures';
 import type { ComposerLlm, ComposerLlmRequest, Draft } from './types';
-import { applyVerifierFindings, normalizeVerifierFindings, sentenceMatchesQuote, verifierBlocks, verifierUser, type VerifierFinding } from './verifier';
+import { dependsOnPreviousSentence } from './safety-net';
+import { applyVerifierFindings, normalizeVerifierFindings, sentenceMatchesQuote, usableHeadlineFix, verifierBlocks, verifierUser, type VerifierFinding } from './verifier';
 
 const DRAFT: Draft = {
   headline: 'Johnson & Johnson anuncia expansión en tres municipios',
@@ -67,6 +68,64 @@ test('prompt: lleva hechos sin marcador, muestras y los bloques con su código',
   assert.match(u, /day_total = 64/);
   assert.match(u, /\[B3\] \(viñeta 1\) Varios usuarios/);
   assert.match(u, /TAREA: revisa cada bloque/);
+});
+
+// ------------------------------------------------------------------ ajustes del 10-dic-2026
+
+test('frase suelta: las cinco que dejó el verificador en la muestra del 3 al 10-dic se reconocen como dependientes', () => {
+  for (const s of [
+    'El asunto lleva 31 días abierto.',
+    'El asunto lleva 29 días abierto y registró 38 menciones esta semana, frente a 26 la semana previa.',
+    'Esas publicaciones se registraron entre el jueves 26 y el lunes 30 de noviembre.',
+    'Jugando Pelota Dura, Jay Fonseca y Notiséis WIPR lo cubrieron.',
+    'La otra novedad fue la situación de APRODEC.',
+  ]) assert.equal(dependsOnPreviousSentence(s), true, s);
+  for (const s of [
+    'Teleonce y Notiséis WIPR cubrieron la llegada de Jennifer Barreto.',
+    'El DDEC publicó el balance del Programa de Artesanía.',
+    'La gobernadora la recibió en La Fortaleza.',
+  ]) assert.equal(dependsOnPreviousSentence(s), false, s);
+});
+
+test('frase suelta: fuera del modo editorial, la oración que dependía de la quitada sale con ella y el ítem vacío se retira', () => {
+  const d: Draft = {
+    headline: 'Titular',
+    paragraph: 'Un párrafo cualquiera.',
+    highlights: [],
+    insights: { negative: [], neutral: ['Teleonce y Notiséis WIPR cubrieron la llegada de Jennifer Barreto y una caravana por la capital. El asunto lleva 31 días abierto.', 'El PNP celebró el fallo. Puerto Rico La Isla informó que la gobernadora lo celebró.'], positive: [] },
+  };
+  const r = applyVerifierFindings(d, [
+    f('B3', 'Teleonce y Notiséis WIPR cubrieron la llegada de Jennifer Barreto y una caravana por la capital.'),
+    f('B4', 'El PNP celebró el fallo.'),
+  ], { editorial: false });
+  // El primero se queda sin nada propio: sale entero. El segundo conserva la oración que se sostiene sola.
+  assert.deepEqual(r.draft.insights!.neutral, ['Puerto Rico La Isla informó que la gobernadora lo celebró.']);
+  assert.equal(r.unapplied.length, 0);
+});
+
+test('titular: la corrección mínima sirve solo si es otro texto, cabe y no trae cifras nuevas', () => {
+  const h = 'Hernández y Emmanuelli exigen al Gobierno acudir al tribunal contra New Fortress';
+  assert.equal(usableHeadlineFix('Hernández exige al Gobierno acudir al tribunal contra New Fortress.', h), 'Hernández exige al Gobierno acudir al tribunal contra New Fortress');
+  assert.equal(usableHeadlineFix(h, h), null);
+  assert.equal(usableHeadlineFix('', h), null);
+  assert.equal(usableHeadlineFix('Hernández exige acudir al tribunal y pide $100 millones', h), null);
+  assert.equal(usableHeadlineFix(Array(30).fill('palabra').join(' '), h), null);
+});
+
+test('titular: señalado, va la corrección si pasa las reglas; si no, el determinista; sin opción queda como aviso', () => {
+  const d: Draft = { ...DRAFT, headline: 'Hernández y Emmanuelli exigen al Gobierno acudir al tribunal contra New Fortress' };
+  const finding: VerifierFinding = { ...f('B1', d.headline), fix: 'Hernández exige al Gobierno acudir al tribunal contra New Fortress' };
+  const ok = applyVerifierFindings(d, [finding], { headline: { accepts: () => true, fallback: 'Resumen del martes 8 de diciembre' } });
+  assert.equal(ok.draft.headline, 'Hernández exige al Gobierno acudir al tribunal contra New Fortress');
+  assert.deepEqual(ok.log.map((l) => [l.action, l.where, l.text, l.after]), [['titular_reemplazado', 'titular', d.headline, ok.draft.headline]]);
+  assert.equal(ok.unapplied.length, 0);
+  const rejected = applyVerifierFindings(d, [finding], { headline: { accepts: () => false, fallback: 'Resumen del martes 8 de diciembre' } });
+  assert.equal(rejected.draft.headline, 'Resumen del martes 8 de diciembre');
+  const noFix = applyVerifierFindings(d, [f('B1', d.headline)], { headline: { accepts: () => true, fallback: 'Resumen del martes 8 de diciembre' } });
+  assert.equal(noFix.draft.headline, 'Resumen del martes 8 de diciembre');
+  const legacy = applyVerifierFindings(d, [finding]);
+  assert.equal(legacy.draft.headline, d.headline);
+  assert.equal(legacy.unapplied.length, 1);
 });
 
 // ------------------------------------------------------------------ dentro de compose
