@@ -7081,7 +7081,7 @@ function OverviewResumen({ insights, pieces, onMentionClick }) {
         <div className="card">
           <div className="card-hd">
             <div>
-              <div className="card-hd-title">Las piezas que movieron la ventana</div>
+              <div className="card-hd-title">Las menciones que movieron la conversación</div>
               <div className="card-hd-sub">por interacciones · click para abrir la mención</div>
             </div>
           </div>
