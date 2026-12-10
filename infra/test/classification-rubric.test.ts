@@ -3,7 +3,7 @@ import * as path from 'path';
 import { TOPICS_BY_AGENCY, AGENCY_NLP_CONTEXT, TOPIC_ROUTING_RULES, TOPIC_SLUGS_BY_AGENCY } from '../../packages/shared/src/topics';
 import { MUNICIPALITY_SLUGS } from '../../packages/shared/src/municipalities';
 import {
-  LEGACY_PROMPT_VERSION, RUBRIC_V2_VERSION, buildClassificationPrompt, buildClassifyTool, mentionKindLine,
+  LEGACY_PROMPT_VERSION, LEGACY_ROUTING_RULES as LIB_LEGACY_ROUTING_RULES, RUBRIC_V2_VERSION, buildClassificationPrompt, buildClassifyTool, mentionKindLine,
   nlpEnumProblem, normalizeNlpResult, parseAgencyList, promptVersionFor, reprocessPlanFor, rubricModeFor, rubricV2Block,
   type PromptMention,
 } from '../lambda/lib/classification-rubric';
@@ -75,9 +75,13 @@ describe('no-regresión: rúbrica legacy = prompt de producción anterior', () =
     expect(got).toBe(expected);
   });
 
-  it('el processor conserva las reglas de routing históricas sin cambios', () => {
+  it('las reglas de routing históricas no cambian y el processor usa las de la librería', () => {
+    // AI-01: la constante se movió del processor a lib/classification-rubric para
+    // que el arnés de evaluación arme el mismo prompt. El texto es el de siempre.
+    expect(LIB_LEGACY_ROUTING_RULES).toBe(LEGACY_ROUTING_RULES);
     const src = readFileSync(path.join(__dirname, '../lambda/processor/index.ts'), 'utf8');
-    expect(src).toContain(`const LEGACY_ROUTING_RULES = \`${LEGACY_ROUTING_RULES}\`;`);
+    expect(src).not.toContain('const LEGACY_ROUTING_RULES');
+    expect(src).toContain('TOPIC_ROUTING_RULES[agency.slug] ?? LEGACY_ROUTING_RULES');
   });
 
   it('la herramienta legacy es la de siempre (sin adverse_fact)', () => {

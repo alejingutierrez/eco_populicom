@@ -10,7 +10,7 @@ import { createLlm } from '@eco/shared/src/llm';
 import { buildEmbeddingInput, embedText, toPgvectorLiteral } from '../lib/embeddings';
 import { EXISTING_MENTIONS_SQL, MENTION_CONFLICT_TARGET, mentionKey, selectNewRecords, type BatchEntry } from '../lib/mention-keys';
 import {
-  RUBRIC_V2_VERSION, buildClassificationPrompt, buildClassifyTool, nlpEnumProblem, normalizeNlpResult,
+  LEGACY_ROUTING_RULES, RUBRIC_V2_VERSION, buildClassificationPrompt, buildClassifyTool, nlpEnumProblem, normalizeNlpResult,
   parseAgencyList, promptVersionFor, reprocessPlanFor, rubricModeFor, type NlpAnalysisV2, type RubricId, type RubricMode,
 } from '../lib/classification-rubric';
 import { deriveMentionKind, type MentionKind } from '../lib/mention-kind';
@@ -702,16 +702,6 @@ async function processRecord(record: SQSRecord, pgClient: any): Promise<void> {
 
   console.log(`[${agency.slug}] Mention ${resourceId} processed: sentiment=${nlp.sentiment}, pertinence=${nlp.pertinence}, topics=${nlp.topics.length}`);
 }
-
-/** Reglas de routing históricas del prompt (escritas para DDEC); las usan las
- *  agencias sin entrada en TOPIC_ROUTING_RULES. */
-const LEGACY_ROUTING_RULES = `- Si el post anuncia el NÚMERO DE EMPLEOS como hecho central → topic = empleo-fuerza-laboral. Si habla de la DECISIÓN/SECTOR corporativo → topic = inversion-extranjera.
-- Misión comercial España: si centra en "empresas PR exportando" → comercio-exterior; si centra en "atraer capital ES a PR" → inversion-extranjera.
-- Hotel boutique con créditos Ley 60: si la conversación es "caso de éxito turístico" → turismo-economia; si es "controversia Ley 60" → incentivos-economicos.
-- Compañía Turismo separación: legislacion-economica (NO turismo-economia).
-- OGPe / PC 1183 / inspecciones bomberos: si discute "permisos como sistema" → permisos-reforma; si discute "DDEC como agencia receptora/cedente de funciones" → legislacion-economica.
-- Críticas dirigidas a la PERSONA del Secretario (credibilidad, gestión, viajes): topic = gestion-secretario con sentiment=negativo; reserva criticas-controversias para críticas al PROYECTO o al MODELO económico, no a la persona.
-- FITUR: turismo-economia.fitur-y-promocion-internacional (NO comercio-exterior).`;
 
 /** Resultado de una clasificación, con lo necesario para la trazabilidad. */
 interface ClassifyOutcome {
