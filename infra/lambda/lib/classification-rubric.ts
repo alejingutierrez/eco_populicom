@@ -249,11 +249,28 @@ PERTINENCIA:
 `;
 }
 
-/**
- * Prompt completo de `classify_mention`. Con `rubric: 'legacy'` es el prompt
- * de producción anterior a v1, carácter por carácter.
- */
-export function buildClassificationPrompt(input: BuildPromptInput): string {
+/** Reglas de routing históricas del prompt (escritas para DDEC); las usan las
+ *  agencias sin entrada en TOPIC_ROUTING_RULES. */
+export const LEGACY_ROUTING_RULES = `- Si el post anuncia el NÚMERO DE EMPLEOS como hecho central → topic = empleo-fuerza-laboral. Si habla de la DECISIÓN/SECTOR corporativo → topic = inversion-extranjera.
+- Misión comercial España: si centra en "empresas PR exportando" → comercio-exterior; si centra en "atraer capital ES a PR" → inversion-extranjera.
+- Hotel boutique con créditos Ley 60: si la conversación es "caso de éxito turístico" → turismo-economia; si es "controversia Ley 60" → incentivos-economicos.
+- Compañía Turismo separación: legislacion-economica (NO turismo-economia).
+- OGPe / PC 1183 / inspecciones bomberos: si discute "permisos como sistema" → permisos-reforma; si discute "DDEC como agencia receptora/cedente de funciones" → legislacion-economica.
+- Críticas dirigidas a la PERSONA del Secretario (credibilidad, gestión, viajes): topic = gestion-secretario con sentiment=negativo; reserva criticas-controversias para críticas al PROYECTO o al MODELO económico, no a la persona.
+- FITUR: turismo-economia.fitur-y-promocion-internacional (NO comercio-exterior).`;
+
+interface PromptPieces {
+  agencyContext: string;
+  /** Bloque «MENCIÓN: …» (lo único que cambia de una mención a otra, con `kindLine`). */
+  mention: string;
+  kindLine: string;
+  /** Reglas de sentimiento y pertinencia de la rúbrica. */
+  rules: string;
+  /** Emociones, menú de tópicos, routing y municipios. */
+  catalog: string;
+}
+
+function promptPieces(input: BuildPromptInput): PromptPieces {
   const { mention, agency, fullText, textLimit, catalog, rubric } = input;
   const agencyTopics = catalog.agencyTopics;
   const topicSlugs = agencyTopics.map((t) => t.slug).join(', ');
@@ -296,19 +313,17 @@ export function buildClassificationPrompt(input: BuildPromptInput): string {
     rules = legacyRulesBlock(agency.name);
   }
 
-  return `Eres un analista de social listening especializado en Puerto Rico.
-Analiza esta mención sobre ${agency.name}.${agencyContext}
-
-MENCIÓN:
+  return {
+    agencyContext,
+    mention: `MENCIÓN:
 Título: ${mention.title ?? '(sin título)'}
 Texto: ${textoAnalizado}
 Fuente: ${mention.contentSourceName ?? mention.domain} (${mention.domain})
 Autor: ${mention.author ?? 'Desconocido'}
-Fecha: ${mention.date}${bwSentimentHint}
-
-${kindLine}Llama a la herramienta classify_mention con los campos correctos.
-
-${rules}EMOTIONS:
+Fecha: ${mention.date}${bwSentimentHint}`,
+    kindLine,
+    rules,
+    catalog: `EMOTIONS:
 - del set [frustración, enojo, alivio, gratitud, preocupación, sarcasmo, indiferencia]. Máximo 3. Omite el campo si el texto es meramente factual.
 
 TOPICS Y SUBTOPICS (menú jerárquico — el subtopic_slug DEBE pertenecer al topic_slug elegido):
@@ -325,7 +340,49 @@ ${catalog.routingRules}
 MUNICIPALITIES:
 - Slugs de los 78 municipios de PR (ej: san-juan, ponce, bayamon, mayaguez).
 - Incluye TODO municipio mencionado por nombre, barrio (Santurce→san-juan, Río Piedras→san-juan, Levittown→toa-baja, Condado→san-juan) o contexto geográfico claro.
-- Si el texto menciona sólo "Puerto Rico" sin municipio, deja el array vacío.`;
+- Si el texto menciona sólo "Puerto Rico" sin municipio, deja el array vacío.`,
+  };
+}
+
+/**
+ * Prompt completo de `classify_mention`. Con `rubric: 'legacy'` es el prompt
+ * de producción anterior a v1, carácter por carácter.
+ */
+export function buildClassificationPrompt(input: BuildPromptInput): string {
+  const p = promptPieces(input);
+  return `Eres un analista de social listening especializado en Puerto Rico.
+Analiza esta mención sobre ${input.agency.name}.${p.agencyContext}
+
+${p.mention}
+
+${p.kindLine}Llama a la herramienta classify_mention con los campos correctos.
+
+${p.rules}${p.catalog}`;
+}
+
+/** Sufijo de `nlp_prompt_version` para lo clasificado con el prompt en dos partes. */
+export const SPLIT_LAYOUT_SUFFIX = '+split';
+
+/**
+ * El mismo contenido en dos partes, para caché de prompts (AI-01):
+ *   - `system`: rol, contexto de la agencia, reglas y catálogo. Es igual para
+ *     todas las menciones de la agencia (en v2, una variante para comentarios
+ *     y otra para el resto) y por eso se puede cachear.
+ *   - `user`: la mención y su tipo.
+ * No es el prompt de siempre: mover las reglas antes de la mención puede
+ * cambiar resultados. Lo clasificado así se sella con `SPLIT_LAYOUT_SUFFIX`.
+ */
+export function buildClassificationPromptParts(input: BuildPromptInput): { system: string; user: string } {
+  const p = promptPieces(input);
+  return {
+    system: `Eres un analista de social listening especializado en Puerto Rico.
+Analizas menciones sobre ${input.agency.name} y las clasificas llamando a la herramienta classify_mention con los campos correctos.${p.agencyContext}
+
+${p.rules}${p.catalog}`,
+    user: `${p.mention}
+
+${p.kindLine}Clasifica esta mención.`,
+  };
 }
 
 // ---------------------------------------------------------------------------

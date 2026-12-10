@@ -273,3 +273,43 @@ Los dos están más viejos que `main`, así que **redesplegarlos trae también c
 - Probado con la vista previa del correo de crisis de DDEC (`previewCrisis`, no envía ni escribe): devolvió el correo completo y dejó su línea de registro: 5,591 tokens de entrada y 1,112 de salida, **$0.06 por correo de crisis** en Opus 4.6.
 - Dos corridas (la vista previa y una programada) sin errores.
 - Vuelta atrás: `eco-metrics-calculator-vivo-2026-11-24-EL-oxQ.zip` en la carpeta de notas de la sesión.
+
+## 11. P5.1 · Evaluación del clasificador (2-dic)
+
+Arnés: `scripts/ai-01-clasificador-eval.ts`. Muestra: 287 menciones de los últimos 21 días (DDEC 101, DF 85, Gobernadora 101); 201 al azar y 86 de refuerzo con negativos y positivos. Costo de la corrida: $15.69. Datos en `~/Downloads/ai-01-clasificador-eval/` (fuera del repo).
+
+Producción clasifica todo con la rúbrica antigua («legacy»); la v2 no está activa en ninguna agencia. Se evaluó contra la antigua.
+
+| Brazo | Sentimiento | Pertinencia | Tópico principal | Costo por mención | Entrada leída de caché |
+|---|---|---|---|---|---|
+| Opus 4.6 contra sí mismo (piso de ruido, n=60) | 100 % | 98.3 % | 95.0 % | $0.0347 | 0 % |
+| Haiku 5.5, prompt de producción | 81.9 % | 69.0 % | 80.5 % | $0.0009 | 0 % |
+| Haiku 5.5, prompt en dos partes | 81.5 % | 71.8 % | 79.4 % | $0.0004 | 82.8 % |
+| Sonnet 5.5, prompt en dos partes | 85.0 % | 75.6 % | 87.1 % | $0.0066 | 83.8 % |
+
+Solo en las 201 al azar (la mezcla real): Haiku 88.1 % y 87.1 % en sentimiento; Sonnet 92.0 %.
+
+- **Ninguno llega al umbral de D2** (95 % en sentimiento y pertinencia, 90 % en tópico). No se cambia el modelo del clasificador con esta evidencia.
+- **La caché funciona**: con el prompt en dos partes, el 83 % de la entrada se lee de caché.
+- **El prompt en dos partes no mueve los resultados** de forma medible (Haiku: 81.9 % contra 81.5 %).
+- **Los desacuerdos van casi todos hacia «neutral»**: los modelos nuevos pasan a neutral menciones que Opus 4.6 marca negativas (17 a 20) o positivas (17 a 18).
+- **Contra personas, la referencia tampoco es la verdad**: en el set de AAA etiquetado a mano (37 casos difíciles), Opus 4.6 acierta 24, Haiku 5.5 24 y Sonnet 5.5 26. «Acuerdo con Opus» mide parecido, no acierto.
+- Opus 4.6 hoy coincide en 98.3 % con lo que hay guardado en producción: el arnés reproduce bien al processor.
+
+### Brazo adicional: Opus 5.5 con el prompt en dos partes (esfuerzo bajo)
+
+| Brazo | Sentimiento | Pertinencia | Tópico principal | Costo por mención | Leído de caché |
+|---|---|---|---|---|---|
+| Opus 5.5, prompt en dos partes | 88.5 % | 79.4 % | 82.2 % | $0.0135 | 83.8 % |
+
+En las 201 al azar: sentimiento 93.5 %, pertinencia 82.1 %, tópico 83.1 %. En el set etiquetado a mano: 26 de 37. Costo de esta corrida: $4.38.
+
+**Tampoco llega al umbral.** Costaría 61 % menos por mención que Opus 4.6, pero cambia la pertinencia en una de cada cinco menciones y el tópico principal en una de cada seis.
+
+### Conclusión de P5.1
+
+- El clasificador se queda en Opus 4.6. Ningún modelo probado reproduce sus etiquetas dentro del umbral de D2.
+- El desacuerdo más grande es en **pertinencia** (69 % a 79 % de acuerdo, en los cuatro candidatos), y la pertinencia decide qué menciones entran a los indicadores. Cambiar de modelo movería las cifras del panel.
+- Contra personas, los cuatro modelos aciertan parecido (24 a 26 de 37). Con el umbral actual («parecerse a Opus 4.6») ningún modelo más barato puede pasar; para decidir por acierto haría falta un set etiquetado a mano de las tres agencias activas (el que hay es de AAA, en pausa, y solo de sentimiento).
+- El prompt en dos partes queda en la librería, sin usar en producción: en Opus 4.6 el prefijo no llega al mínimo de 4,096 tokens que ese modelo cachea.
+- Gasto total en pruebas de AI-01 al 2-dic: unos $22 de los $100 de tope.
