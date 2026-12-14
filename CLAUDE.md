@@ -62,16 +62,11 @@ working tree del monorepo principal (sucio). Usa SIEMPRE
 - Reglas de alerta de crisis: las 3 agencias tienen `crisis_threshold`
   (0.4/0.5/12h). aaa y gobernadora notifican solo a agutierrez@ hasta que el
   cliente confirme destinatarios (seed del QA 2026-06-10).
-- Cron diario `eco-processor-reprocess-unclassified-manual` (08:30 UTC) es
-  TEMPORAL: bórralo cuando un deploy de CDK EcoWorkers cree
-  `ProcessorReprocessUnclassifiedDaily` (ya está en workers-stack.ts).
-- Destinatarios por tipo (COR-07, dic 2026): `report_configs.recipients` es la
-  lista del DIARIO; `weekly_recipients` es la lista propia del SEMANAL (NULL =
-  va a la del Diario; `[]` = no se envía el Semanal). Se editan en
-  `/settings/reports`. La resolución vive en
-  `infra/lambda/weekly-report/recipients.ts` (`recipientsFor`). Ya no hay
-  regla de EventBridge para «solo el Semanal» ni self-heal que reponga
-  destinatarios: lo que se guarda en pantalla se queda.
+- Reintento de menciones sin tópico: lo dispara SOLO la regla de CDK
+  `ProcessorReprocessUnclassifiedDaily` (08:30 UTC). El disparador manual
+  temporal se borró el 13-dic-2026 (corrían los dos a la vez y duplicaban el
+  gasto). Cada mención se reintenta UNA vez (a los 3 días); si sigue sin
+  tópico no se vuelve a clasificar.
 - `eco-narrative-cluster` corre con timeout 900s y env
   `NARRATIVE_CANDIDATE_POOL_LIMIT=12000` (cap del DBSCAN O(n²)).
 
