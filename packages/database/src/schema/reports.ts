@@ -38,7 +38,10 @@ export const reportConfigs = pgTable(
      * Default `legacy`: sin cambio de comportamiento.
      */
     composerMode: varchar('composer_mode', { length: 10 }).notNull().$type<ComposerMode>().default('legacy'),
+    /** Lista del Diario (y del Semanal mientras `weeklyRecipients` sea NULL). */
     recipients: jsonb('recipients').notNull().$type<string[]>().default([]),
+    /** COR-07 (0017): lista propia del Semanal. NULL = usa `recipients`; [] = no enviar el Semanal. */
+    weeklyRecipients: jsonb('weekly_recipients').$type<string[] | null>(),
     fromEmail: varchar('from_email', { length: 255 }).notNull().default('agutierrez@populicom.com'),
     fromName: varchar('from_name', { length: 255 }).notNull().default('Populicom Radar'),
     updatedBy: uuid('updated_by').references(() => users.id),

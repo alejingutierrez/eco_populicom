@@ -50,6 +50,10 @@ interface ReportConfig {
   timezone: string;
   templateKey: string;
   recipients: string[];
+  /** Lista propia del Semanal; null = va a la lista del Diario. */
+  weeklyRecipients?: string[] | null;
+  /** Solo del formulario: interruptor «mismas personas» (no se guarda). */
+  weeklySameAsDaily?: boolean;
   fromEmail: string;
   fromName: string;
   /** Correo semanal comparativo (viernes por default). */
@@ -160,12 +164,18 @@ export default function ReportsSettingsPage() {
   useEffect(() => { loadConfigAndHistory(selectedAgencySlug); }, [selectedAgencySlug, loadConfigAndHistory]);
 
   const handleSave = useCallback(async (values: ReportConfig) => {
+    const { weeklySameAsDaily = true, ...rest } = values;
     setSaving(true);
     try {
       const res = await fetch('/api/reports/config', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agencySlug: selectedAgencySlug, ...values }),
+        body: JSON.stringify({
+          agencySlug: selectedAgencySlug,
+          ...rest,
+          // Interruptor encendido = sin lista propia (null): el Semanal sigue a la del Diario.
+          weeklyRecipients: weeklySameAsDaily ? null : (rest.weeklyRecipients ?? []),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -183,8 +193,9 @@ export default function ReportsSettingsPage() {
   }, [selectedAgencySlug, message]);
 
   const handleSendTest = useCallback(async (reportType: 'daily' | 'weekly' = 'daily') => {
-    if (!config || !config.recipients.length) {
-      message.warning('Añade al menos un destinatario antes de enviar una prueba');
+    const list = reportType === 'weekly' && Array.isArray(config?.weeklyRecipients) ? config!.weeklyRecipients! : (config?.recipients ?? []);
+    if (!config || !list.length) {
+      message.warning(reportType === 'weekly' ? 'El Semanal no tiene destinatarios guardados' : 'Añade al menos un destinatario antes de enviar una prueba');
       return;
     }
     setSendingTest(true);
@@ -290,7 +301,7 @@ function ConfigForm({
   onSendTest: (reportType?: 'daily' | 'weekly') => void;
 }) {
   const [form] = Form.useForm<ReportConfig>();
-  const defaults: ReportConfig = useMemo(() => (initial ?? {
+  const defaults: ReportConfig = useMemo(() => withFormFlags(initial ?? {
     agencyId: '',
     isActive: true,
     sendHourLocal: 6,
@@ -304,7 +315,7 @@ function ConfigForm({
     weeklySendHourLocal: 15,
   }), [initial]);
 
-  useEffect(() => { form.setFieldsValue(defaults); }, [defaults, form]);
+  useEffect(() => { form.setFieldsValue({ ...defaults, weeklyRecipients: defaults.weeklyRecipients ?? [] }); }, [defaults, form]);
 
   return (
     <Card
@@ -362,7 +373,7 @@ function ConfigForm({
         <Divider plain>Destinatarios y remitente</Divider>
 
         <Form.Item
-          label="Destinatarios (hasta 20 correos)"
+          label="Reciben el Diario (hasta 20 correos)"
           name="recipients"
           rules={[
             { required: true, message: 'Añade al menos un destinatario' },
@@ -386,6 +397,48 @@ function ConfigForm({
             open={false}
             suffixIcon={null}
           />
+        </Form.Item>
+
+        <Form.Item
+          label="El Semanal va a las mismas personas"
+          name="weeklySameAsDaily"
+          valuePropName="checked"
+          extra="Apágalo para dar al Semanal su propia lista."
+        >
+          <Switch
+            onChange={(same) => {
+              // Al apagarlo, la lista propia arranca con la del Diario.
+              if (!same && !(form.getFieldValue('weeklyRecipients') ?? []).length) {
+                form.setFieldValue('weeklyRecipients', form.getFieldValue('recipients') ?? []);
+              }
+            }}
+          />
+        </Form.Item>
+        <Form.Item noStyle shouldUpdate={(a, b) => a.weeklySameAsDaily !== b.weeklySameAsDaily}>
+          {({ getFieldValue }) => getFieldValue('weeklySameAsDaily') === false && (
+            <Form.Item
+              label="Reciben el Semanal (hasta 20 correos)"
+              name="weeklyRecipients"
+              rules={[{
+                validator: (_, value: string[]) => {
+                  if ((value?.length ?? 0) > 20) return Promise.reject(new Error('Máximo 20 destinatarios'));
+                  for (const e of value ?? []) {
+                    if (!EMAIL_REGEX.test(e)) return Promise.reject(new Error(`Correo inválido: ${e}`));
+                  }
+                  return Promise.resolve();
+                },
+              }]}
+              extra="Si la dejas vacía, el Semanal no se envía."
+            >
+              <Select
+                mode="tags"
+                tokenSeparators={[',', ';', ' ']}
+                placeholder="usuario@dominio.com"
+                open={false}
+                suffixIcon={null}
+              />
+            </Form.Item>
+          )}
         </Form.Item>
 
         <Space size={16} className="eco-form-row" style={{ width: '100%', display: 'flex' }}>
@@ -413,6 +466,12 @@ function ConfigForm({
       </Form>
     </Card>
   );
+}
+
+/** Valores del formulario: el interruptor sale de si hay lista propia del Semanal. */
+function withFormFlags(c: ReportConfig): ReportConfig {
+  const own = Array.isArray(c.weeklyRecipients);
+  return { ...c, weeklySameAsDaily: !own, weeklyRecipients: own ? c.weeklyRecipients : [] };
 }
 
 // =========================================================
