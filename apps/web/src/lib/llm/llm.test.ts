@@ -560,3 +560,26 @@ describe('envolturas de legado sobre la pieza', () => {
     expect(logged[0].llm_usage.task).toBe('advisor');
   });
 });
+
+describe('AI-01 (cierre): caché del system en las llamadas de un paso', () => {
+  test('cacheSystem envía el system como bloque con punto de corte; sin él, como texto', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const fake = fakeClient(() => toolReply({ ok: true }));
+      const base = { client: fake.client, task: 'prueba.cache', systemPrompt: 'Reglas.', userPrompt: 'U', maxTokens: 100, tool: TOOL, fallbackModel: null };
+      await invokeClaudeWithTool({ ...base, cacheSystem: '1h' });
+      await invokeClaudeWithTool(base);
+      expect(fake.sent[0].body.system).toEqual([{ type: 'text', text: 'Reglas.', cache_control: { type: 'ephemeral', ttl: '1h' } }]);
+      expect(fake.sent[1].body.system).toBe('Reglas.');
+    } finally { log.mockRestore(); }
+  });
+
+  test('el system de cada rol del motor es estable: sin fechas ni identificadores', () => {
+    const P = jest.requireActual('@eco/shared/src/composer/prompts');
+    for (const base of [P.COMPOSER_EMAIL_SYSTEM_BASE, P.COMPOSER_WEEKLY_EMAIL_SYSTEM_BASE, P.COMPOSER_WEB_SYSTEM_BASE, P.COMPOSER_QA_SYSTEM]) {
+      for (const rules of [P.COMPOSER_TEAM_RULES, P.COMPOSER_TEAM_RULES_EDITORIAL]) {
+        expect(() => assertStablePrefix('system del motor', `${base}\n\n${rules}`)).not.toThrow();
+      }
+    }
+  });
+});

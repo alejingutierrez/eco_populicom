@@ -10,6 +10,7 @@
  */
 import { createLlm, textOf } from './client';
 import { capsOf } from './models';
+import { cachedText, type CacheTtl } from './cache';
 import type { LlmUsage } from './usage';
 
 // Estructural y `any`-friendly: el caller pasa su propia instancia ya tipada
@@ -32,6 +33,12 @@ export interface InvokeClaudeOptions {
   temperature?: number;
   /** Nombre de la tarea para el registro de uso (`ai-tasks.briefing`, `web.chat`…). Obligatorio. */
   task: string;
+  /**
+   * Marca el `system` como prefijo de caché (herramienta + system). Solo para
+   * un `system` que no cambia entre llamadas. Si el prefijo no alcanza el
+   * mínimo del modelo, Bedrock ignora la marca sin costo.
+   */
+  cacheSystem?: CacheTtl;
 }
 
 export const DEFAULT_PRIMARY_MODEL = 'us.anthropic.claude-opus-4-6-v1';
@@ -83,7 +90,7 @@ export async function invokeClaudeWithTool<TInput = unknown>(
     model: primary,
     fallbackModels: fallbacks,
     maxTokens: opts.maxTokens,
-    system: opts.systemPrompt,
+    system: opts.cacheSystem ? [cachedText(opts.systemPrompt, opts.cacheSystem)] : opts.systemPrompt,
     messages: [{ role: 'user', content: opts.userPrompt }],
     temperature: opts.temperature ?? 0,
     // La conexión antigua siempre mandó `description` (vacía si faltaba): se conserva.

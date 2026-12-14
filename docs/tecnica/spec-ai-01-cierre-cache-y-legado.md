@@ -109,3 +109,27 @@ La fecha del 18-dic cubre el código y el despliegue. El criterio 1 pide 7 días
 
 - Si la clasificación no llega al mínimo de caché, se queda sin caché (no se infla el prompt).
 - Cierra el 28-dic-2026, con medición de 7 días.
+
+## 9. Medición del 13-dic-2026 y lo que se activó
+
+Línea base, 7 días antes del cambio (Logs Insights sobre `llm_usage`): $172 en total. Clasificación $126 (4,142 llamadas, ~4,460 tokens de entrada c/u), motor de redacción $37, llamadas sin nombre $9. Cero lecturas de caché.
+
+Prefijos medidos con dos llamadas reales idénticas (`scripts/ai-01-medir-prefijos.ts`):
+
+| Prefijo | Modelo | Tokens del prefijo | ¿Bedrock lo guarda? |
+|---|---|---|---|
+| Clasificación DDEC (legacy / v2) | Opus 4.6 | 4,534 / 4,934 | Sí |
+| Clasificación DF (legacy / v2) | Opus 4.6 | ~3,650 / ~3,900 | No |
+| Clasificación Gobernadora (legacy / v2) | Opus 4.6 | ~3,500 / ~3,800 | No |
+| Motor, correos (constitución + reglas) | Opus 4.6 | 4,276 | Sí |
+| Motor, correos | Opus 5.5 | 5,611 | Sí |
+| Motor, web | Opus 4.6 | ~3,560 | No |
+| Chat (solo system) | Opus 4.6 / Sonnet 4.6 | ~1,090 | No / Sí |
+
+Decisiones con estos datos:
+
+- **Motor de redacción: activado.** `system` con marca de 1 hora en todos los roles (`composer/bedrock-llm.ts`). Rinde en los correos; en la web la marca no hace nada ni cuesta. La caché de 1 hora está comprobada en Opus 4.6 y 5.5.
+- **Clasificación: no se activa.** Gobernadora, que es el grueso del volumen, y DF no alcanzan el mínimo; por la decisión del 13-dic no se rellena el prompt. DDEC sí alcanza, pero son pocas menciones por semana y activarlo exige cambiar el orden del prompt y revalidar la clasificación: no compensa.
+- **Chat: no se activa.** No hubo ninguna llamada de chat en los 7 días medidos y su `system` no alcanza el mínimo en el modelo principal.
+- **Ahorro esperado: pequeño** (del orden de $1 a $2 por semana, sobre los $37 del motor). El costo está en la clasificación, y ahí la palanca no es la caché: DDEC y DF clasifican cada mención dos veces (la segunda es la sombra de la rúbrica v2, `RUBRIC_V2_SHADOW_AGENCIES`). Decidir si la sombra sigue es lo que más mueve el costo.
+- El filtro de métricas en CloudWatch no se creó (pide desplegar el stack de monitoreo); queda la consulta guardada «ECO · uso de IA por tarea» en Logs Insights.
