@@ -120,7 +120,7 @@ const head = (html: string, label: string) => {
  * intencional del diseño —también del kit `frontpage`— debe actualizar la
  * huella en el mismo PR.
  */
-const LEGACY_SHA256 = 'afa2435d8b7765b47b92386d4e2ba8209179f126e2ca95d77f2016f2148920b3';
+const LEGACY_SHA256 = '35e3b1f0f807a35028decc3e788d7836041802dae9201d469642d160e508462c';
 
 test('legacy: sin interpretation el HTML no cambia (huella)', () => {
   const html = renderDailyReportHtml(BASE);
@@ -161,7 +161,11 @@ test('cifras: menciones, negativas, indicador de crisis y sentimiento neto, con 
   assert.ok(html.includes('aria-label="Menciones por día (en rojo, las negativas): lun 26: 100 menciones, 3 negativas;'));
   // Tópicos: los nombrados y, en gris, lo que está sin clasificar.
   assert.ok(html.includes('>Desarrollo Empresarial</td>'));
-  assert.ok(html.includes('>400</td>'));
+  // MET-04: la cifra es la del tema principal; en gris, en cuántas aparece (400 + 3 secundarias).
+  assert.ok(html.includes('>400 <span'));
+  assert.ok(html.includes('· aparece en 403</span></td>'));
+  // Sin secundarias no se añade nada.
+  assert.ok(html.includes('>200</td>'));
   assert.ok(html.includes('>Sin clasificar</td>'));
 });
 

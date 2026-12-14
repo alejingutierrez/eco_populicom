@@ -140,6 +140,8 @@ export interface WeeklySummaryRenderData {
     delta: DeltaDisplay;
     /** % de menciones negativas del tópico en la semana actual (0–100). null cuando cur=0. */
     negShare?: number | null;
+    /** MET-04: menciones de la semana donde el tópico aparece (principal o secundario). */
+    appearsIn?: number;
   }>;
 
   /**
@@ -390,7 +392,9 @@ function topicsHtml(data: WeeklySummaryRenderData): string {
         ? `<strong style="color:${F.negText};">${t.negShare}%</strong>`
         : `${t.negShare}%`;
     return {
-      labelHtml: esc(t.topic),
+      labelHtml: esc(t.topic) + ((t.appearsIn ?? 0) > t.cur
+        ? `<br><span style="color:${F.muted};font-size:12px;">aparece en ${fmtInt(t.appearsIn!)}</span>`
+        : ''),
       cells: [
         `<strong style="color:${F.ink};">${fmtInt(t.cur)}</strong>`,
         `<span style="color:${F.muted};">${fmtInt(t.prev)}</span>`,
@@ -460,7 +464,7 @@ function resonantBlock(data: WeeklySummaryRenderData): FrontBlock | null {
  */
 export function buildWeeklyMethodologyNote(opts: { weekLabel: string; prevWeekLabel: string; minDeltaBase: number }): string {
   return [
-    `Las cifras de menciones y sentimiento cuentan menciones pertinentes (se excluye la pertinencia baja) de la semana cerrada (${opts.weekLabel}) contra la anterior (${opts.prevWeekLabel}), en días de Puerto Rico; es la misma base que el dashboard. La tabla de tópicos cuenta cada mención en su tópico principal.`,
+    `Las cifras de menciones y sentimiento cuentan menciones pertinentes (se excluye la pertinencia baja) de la semana cerrada (${opts.weekLabel}) contra la anterior (${opts.prevWeekLabel}), en días de Puerto Rico; es la misma base que el dashboard. La tabla de tópicos cuenta cada mención en su tópico principal; «aparece en» suma además las menciones donde el tópico es tema secundario.`,
     'Un comentario cuenta el día en que se escribió; si responde a una publicación de más de 2 días, se presenta como reacción tardía con la fecha de esa publicación.',
     'Si el peso de los comentarios en redes de la agencia cambia mucho entre semanas, los totales no comparan el mismo tipo de conversación.',
     `Las variaciones en porcentaje se muestran solo si la base previa llega a ${opts.minDeltaBase} menciones; con menos, se muestra la diferencia en menciones.`,

@@ -18,6 +18,7 @@ import {
   formatMetric, formatDelta, formatVelocity,
   sourceKey, sourceLabel,
   loadSentimentTotals,
+  loadTopicCounts,
   loadDailySentimentSeries,
   decodeHtmlEntities,
   isArchivedAgency,
@@ -594,55 +595,21 @@ export async function GET(request: NextRequest) {
     // `pool` ya fue resuelto arriba para loadMetricsForWindow. La query usa
     // bordes [since, until] para respetar tanto el preset (cerrado en AST)
     // como el rango custom del calendario.
-    const topicRowsRaw = await (pool as ReturnType<typeof getPool>).query<{
-      slug: string;
-      name: string;
-      primary_count: number | string;
-      secondary_count: number | string;
-      negative: number | string;
-      neutral: number | string;
-      positive: number | string;
-    }>(
-      `WITH primaries AS (
-         SELECT t.id AS topic_id, t.slug, t.name,
-                COUNT(*)::int AS primary_count,
-                COUNT(*) FILTER (WHERE pt.sentiment = 'negativo')::int AS negative,
-                COUNT(*) FILTER (WHERE pt.sentiment = 'neutral')::int AS neutral,
-                COUNT(*) FILTER (WHERE pt.sentiment = 'positivo')::int AS positive
-           FROM (
-             SELECT m.id AS mention_id,
-                    COALESCE(m.nlp_sentiment, m.bw_sentiment) AS sentiment,
-                    (SELECT topic_id FROM mention_topics
-                       WHERE mention_id = m.id
-                       ORDER BY confidence DESC NULLS LAST, topic_id ASC LIMIT 1) AS topic_id
-               FROM mentions m
-              WHERE m.agency_id = $1
-                ${uni}
-                AND m.published_at >= $2
-                AND m.published_at <= $3
-           ) pt
-           JOIN topics t ON t.id = pt.topic_id
-          GROUP BY t.id, t.slug, t.name
-       ),
-       multi AS (
-         SELECT mt.topic_id,
-                COUNT(DISTINCT mt.mention_id)::int AS multi_count
-           FROM mention_topics mt
-           JOIN mentions m ON m.id = mt.mention_id
-          WHERE m.agency_id = $1
-            ${uni}
-            AND m.published_at >= $2
-            AND m.published_at <= $3
-          GROUP BY mt.topic_id
-       )
-       SELECT p.slug, p.name, p.primary_count, p.negative, p.neutral, p.positive,
-              GREATEST(COALESCE(mu.multi_count, 0) - p.primary_count, 0)::int AS secondary_count
-         FROM primaries p
-         LEFT JOIN multi mu ON mu.topic_id = p.topic_id
-        ORDER BY p.primary_count DESC
-        LIMIT 12`,
-      [agencyId, since.toISOString(), until.toISOString()],
-    );
+    // MET-04: el conteo sale de la función única (`loadTopicCounts`), con el
+    // mismo universo y el mismo desempate que correos y resúmenes. Incluye los
+    // tópicos que solo aparecen como secundarios (count = 0, «Aparece en» > 0).
+    const topicCounts = await loadTopicCounts(pool, agencyId, { since, until }, uopts);
+    const topicRowsRaw = {
+      rows: topicCounts.slice(0, 12).map((t) => ({
+        slug: t.slug,
+        name: t.topic,
+        primary_count: t.primary,
+        secondary_count: Math.max(0, t.appearsIn - t.primary),
+        negative: t.negative,
+        neutral: t.neutral,
+        positive: t.positive,
+      })),
+    };
 
     // Descripciones IA por tópico — pobladas por eco-ai-tasks (acción
     // topic-descriptions). Si una está vacía, la UI renderiza un fallback

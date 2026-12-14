@@ -98,7 +98,7 @@ const SAMPLE_COLUMNS = `m.id, m.published_at, m.title, m.snippet, m.author, m.co
               t.name AS topic`;
 
 const TOPIC_JOIN = `LEFT JOIN LATERAL (
-           SELECT topic_id FROM mention_topics WHERE mention_id = m.id ORDER BY confidence DESC NULLS LAST LIMIT 1
+           SELECT topic_id FROM mention_topics WHERE mention_id = m.id ORDER BY confidence DESC NULLS LAST, topic_id ASC LIMIT 1
          ) mt ON true
          LEFT JOIN topics t ON t.id = mt.topic_id`;
 

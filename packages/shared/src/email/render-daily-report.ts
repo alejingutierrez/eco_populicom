@@ -105,10 +105,9 @@ export interface DailyReportRenderData {
     subtopics: string;
     total: number;
     /**
-     * Menciones donde este tópico aparece pero no como su top-confidence.
-     * El correo no lo renderiza (la audiencia ejecutiva ya tiene suficiente
-     * con el conteo principal); el dashboard sí lo muestra como "+N también
-     * lo tocan" para que el usuario entienda que hay multi-clasificación.
+     * Menciones donde este tópico aparece pero no como su tema principal.
+     * MET-04: el correo lo muestra en gris junto a la cifra («· aparece en N»,
+     * N = principal + secundarias); el orden sigue siendo por tema principal.
      */
     secondaryCount: number;
     negative: number;
@@ -356,12 +355,20 @@ function renderFigures(data: DailyReportRenderData): string {
               ${renderTopics(data)}`, { top: 28 });
 }
 
+/** «· aparece en N» en gris, solo si el tópico aparece en más menciones que las suyas. */
+function appearsInHtml(total: number, secondary: number | undefined): string {
+  const n = Number(secondary ?? 0);
+  return n > 0 ? ` <span style="color:#8a8a8a;font-weight:400;white-space:nowrap;">· aparece en ${fmtInt(total + n)}</span>` : '';
+}
+
 /** Tópicos: top 5 con nombre; el resto se pliega en «Otros tópicos». Dos columnas. */
 function renderTopics(data: DailyReportRenderData): string {
   const named = data.topicsTable.filter((t) => !t.isOther && !t.isUnclassified);
   const folded = named.slice(5);
   const prevOther = data.topicsTable.find((t) => t.isOther);
-  const rows: FrontPair[] = named.slice(0, 5).map((t) => ({ label: t.topic, valueHtml: fmtInt(t.total) }));
+  // MET-04: la cifra es «menciones del tema» (tema principal); al lado, en gris,
+  // en cuántas aparece contando también cuando es secundario.
+  const rows: FrontPair[] = named.slice(0, 5).map((t) => ({ label: t.topic, valueHtml: fmtInt(t.total) + appearsInHtml(t.total, t.secondaryCount) }));
   if (folded.length > 0 || prevOther) {
     rows.push({
       // Si se pliegan tópicos aquí, el «(N)» del rótulo original quedaría corto: un rótulo plano nunca miente.
@@ -385,6 +392,7 @@ export function buildDailyMethodologyNote(opts: { periodLabel: string; dayLabel:
   return [
     `Las cifras cuentan menciones pertinentes (se excluye la pertinencia baja) de los 7 días cerrados (${opts.periodLabel}), en hora de Puerto Rico; es la misma base que el dashboard.`,
     `El resumen del día usa lo escrito el ${opts.dayLabel}. Un comentario cuenta el día en que se escribió; si responde a una publicación de más de 2 días, se presenta como reacción tardía con la fecha de esa publicación.`,
+    'Cada mención cuenta en su tópico principal; «aparece en» suma además las menciones donde el tópico es tema secundario.',
     'Los comentarios de Instagram llegan con horas de retraso, así que el último día puede subir en el próximo reporte.',
     `Las variaciones en porcentaje se muestran solo si la base previa llega a ${opts.minDeltaBase} menciones; con menos, se muestra la diferencia en menciones.`,
   ].join(' ');

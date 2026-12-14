@@ -127,3 +127,10 @@ Desempate en las cinco consultas de nombre; el filtro por subtópico respeta `to
 
 1. Regla de 4.1: ¿correos y Overview mantienen el orden por tema principal y añaden «aparece en N» (recomendado), o pasan a ordenar por «Aparece en»?
 2. ¿Aceptamos que los movimientos de tópicos del Semanal bajen al excluir pertinencia «baja»?
+
+### Decisiones (13-dic-2026)
+
+- Correos y Overview conservan el orden y los porcentajes por **tema principal** y añaden, en gris, «aparece en N».
+- **Un solo filtro ya**: el Semanal, las descripciones de tópico, los resúmenes y la alerta de crisis dejan de contar la pertinencia baja, igual que el panel.
+- Medición de la semana 6–12 dic (menciones con tema principal, antes → después): DDEC 198 → 148, DF 285 → 232, Gobernadora 974 → 737. El orden de los primeros tópicos no cambia en ninguna de las tres.
+- Queda para una segunda entrega: «Otros tópicos» sin doble conteo en la tabla compartida, tópicos solo secundarios en esa tabla, el filtro de subtópico con `topicMode` y la comprobación en vivo G7.
