@@ -23,6 +23,8 @@ interface ConfigBody {
   timezone?: string;
   templateKey?: string;
   recipients?: string[];
+  /** Lista propia del Semanal. `null` = el Semanal va a la lista del Diario. Ausente = no se toca. */
+  weeklyRecipients?: string[] | null;
   fromEmail?: string;
   fromName?: string;
   /** Correo semanal comparativo (viernes por default). */
@@ -80,6 +82,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       timezone: cfg.timezone,
       templateKey: normalizeTemplateKey(cfg.templateKey),
       recipients: cfg.recipients ?? [],
+      weeklyRecipients: cfg.weeklyRecipients ?? null,
       fromEmail: cfg.fromEmail,
       fromName: cfg.fromName,
       weeklyEnabled: cfg.weeklyEnabled,
@@ -132,6 +135,15 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
       }
     }
   }
+  if (body.weeklyRecipients != null) {
+    if (!Array.isArray(body.weeklyRecipients)) errors.push('weeklyRecipients must be an array or null');
+    else {
+      if (body.weeklyRecipients.length > 20) errors.push('weeklyRecipients limit is 20');
+      for (const e of body.weeklyRecipients) {
+        if (typeof e !== 'string' || !EMAIL_REGEX.test(e)) errors.push(`invalid email: ${e}`);
+      }
+    }
+  }
   if (body.fromEmail && !EMAIL_REGEX.test(body.fromEmail)) errors.push('fromEmail invalid');
   if (body.fromName && body.fromName.length > 120) errors.push('fromName too long');
   if (body.templateKey && !TEMPLATE_KEYS.has(body.templateKey)) {
@@ -145,11 +157,15 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
   }
   if (errors.length) return NextResponse.json({ error: 'validation', details: errors }, { status: 422 });
 
-  // Buscar o crear usuario (updated_by) — tolerante si no existe aún en tabla users
+  // Quién guarda (updated_by). COR-07: sin fila en `users` no se guarda, para
+  // que ningún cambio hecho en pantalla quede sin autor.
   let updatedByUuid: string | null = null;
   if (auth.user.email) {
     const u = await db.select().from(users).where(eq(users.email, auth.user.email)).limit(1);
     updatedByUuid = u[0]?.id ?? null;
+  }
+  if (!updatedByUuid) {
+    return NextResponse.json({ error: 'Tu usuario todavía no está registrado en la plataforma. Cierra sesión, vuelve a entrar e inténtalo de nuevo.' }, { status: 409 });
   }
 
   // Upsert
@@ -163,6 +179,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
         ...(body.timezone && { timezone: body.timezone }),
         ...(body.templateKey && { templateKey: normalizeTemplateKey(body.templateKey) }),
         ...(body.recipients && { recipients: body.recipients }),
+        ...(body.weeklyRecipients !== undefined && { weeklyRecipients: body.weeklyRecipients }),
         ...(body.fromEmail && { fromEmail: body.fromEmail }),
         ...(body.fromName && { fromName: body.fromName }),
         ...(body.weeklyEnabled != null && { weeklyEnabled: body.weeklyEnabled }),
@@ -180,6 +197,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
       timezone: body.timezone ?? 'America/Puerto_Rico',
       templateKey: normalizeTemplateKey(body.templateKey ?? 'daily-sentiment-summary'),
       recipients: body.recipients ?? [],
+      weeklyRecipients: body.weeklyRecipients ?? null,
       fromEmail: body.fromEmail ?? 'agutierrez@populicom.com',
       fromName: body.fromName ?? 'Radar by Citizen Echo',
       weeklyEnabled: body.weeklyEnabled ?? true,
@@ -205,6 +223,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
       timezone: fresh.timezone,
       templateKey: normalizeTemplateKey(fresh.templateKey),
       recipients: fresh.recipients ?? [],
+      weeklyRecipients: fresh.weeklyRecipients ?? null,
       fromEmail: fresh.fromEmail,
       fromName: fresh.fromName,
       weeklyEnabled: fresh.weeklyEnabled,

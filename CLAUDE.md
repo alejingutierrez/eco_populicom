@@ -65,23 +65,13 @@ working tree del monorepo principal (sucio). Usa SIEMPRE
 - Cron diario `eco-processor-reprocess-unclassified-manual` (08:30 UTC) es
   TEMPORAL: bórralo cuando un deploy de CDK EcoWorkers cree
   `ProcessorReprocessUnclassifiedDaily` (ya está en workers-stack.ts).
-- `report_configs.recipients` es **UNA sola lista para el diario Y el semanal**
-  (`infra/lambda/weekly-report/index.ts` la lee igual para los dos tipos). No
-  hay destinatarios por tipo: meter a alguien ahí le manda AMBOS correos. Si
-  alguien debe recibir solo uno, la salida es una regla de EventBridge con
-  invocación dirigida y `recipients` override — el handler ignora hora y día
-  cuando el payload trae `agencySlug`.
-- Cron `eco-weekly-report-ddecpr-vero-manual` (viernes 19:00 UTC = 3:00 PM AST)
-  es exactamente eso: manda el SEMANAL, sin el diario, a las clientas externas
-  del DDEC — hoy `vero@eficiencia.pr.gov` y `leslie.diaz@ddec.pr.gov` (ambas
-  rol analyst). **El nombre se quedó con "vero" pero la regla ya sirve a
-  varias**: para añadir a alguien, `aws events put-targets` con la lista
-  completa de `recipients` (put-targets REEMPLAZA el target, no hace merge).
-  Está FUERA de CDK, igual que el cron del processor. Bórrala si algún día
-  existen listas por tipo, o si se decide meterlas en
-  `report_configs.recipients`. A quien metas aquí, ponle también
-  `users.weekly_report_optin = true` o el correo de bienvenida no sabrá que
-  recibe el semanal.
+- Destinatarios por tipo (COR-07, dic 2026): `report_configs.recipients` es la
+  lista del DIARIO; `weekly_recipients` es la lista propia del SEMANAL (NULL =
+  va a la del Diario; `[]` = no se envía el Semanal). Se editan en
+  `/settings/reports`. La resolución vive en
+  `infra/lambda/weekly-report/recipients.ts` (`recipientsFor`). Ya no hay
+  regla de EventBridge para «solo el Semanal» ni self-heal que reponga
+  destinatarios: lo que se guarda en pantalla se queda.
 - `eco-narrative-cluster` corre con timeout 900s y env
   `NARRATIVE_CANDIDATE_POOL_LIMIT=12000` (cap del DBSCAN O(n²)).
 
@@ -798,7 +788,3 @@ aws cloudwatch get-metric-statistics --namespace AWS/SES \
   GitHub token). Cuando `source` el `.env`, hazlo en la misma línea y no
   imprimas las variables.
 - Nunca pushees el `.env` ni archivos derivados de él.
-- Si tocas `report_configs.recipients`, recuerda que el self-heal del
-  lambda añade `lquinones@` y `grosado@` cada hora si faltan — para
-  removerlos definitivamente, hay que cambiar la lógica del self-heal o
-  desactivar la fila (`is_active=false`).

@@ -106,6 +106,7 @@ import {
   resolveComposerMode,
   type ComposerMode,
 } from './composer-mode';
+import { recipientsFor } from './recipients';
 import {
   buildDailyComposerInput,
   composeWithDeadline,
@@ -280,7 +281,7 @@ export const handler = async (
 
     const configs = await client.query(
       `SELECT rc.agency_id, rc.send_hour_local, rc.timezone, rc.template_key,
-              rc.recipients, rc.from_email, rc.from_name,
+              rc.recipients, rc.weekly_recipients, rc.from_email, rc.from_name,
               rc.weekly_enabled, rc.weekly_send_dow, rc.weekly_send_hour_local,
               a.slug, a.name
          FROM report_configs rc
@@ -302,8 +303,10 @@ export const handler = async (
       // Composición anticipada del diario: 2 h antes de send_hour_local, solo
       // con el motor encendido. Se dispara asíncrona (un lambda por agencia)
       // para no consumir el tiempo de este barrido.
+      const dailyRecipients = recipientsFor(cfg, 'daily');
+      const weeklyRecipients = recipientsFor(cfg, 'weekly');
       if (isComposeAheadDue(localHour, cfg.send_hour_local, composerMode)
-        && Array.isArray(cfg.recipients) && cfg.recipients.length > 0) {
+        && dailyRecipients.length > 0) {
         runs.push(await dispatchComposeAhead(client, cfg, context));
       }
       // Ídem para el semanal (WP-7): 2 h antes de weekly_send_hour_local del
@@ -313,7 +316,7 @@ export const handler = async (
         dow: cfg.weekly_send_dow ?? 5,
         hourLocal: cfg.weekly_send_hour_local ?? 15,
       }, composerMode, { hourInTimeZone, dowInTimeZone })
-        && Array.isArray(cfg.recipients) && cfg.recipients.length > 0) {
+        && weeklyRecipients.length > 0) {
         runs.push(await dispatchComposeAhead(client, cfg, context, 'weekly'));
       }
 
@@ -329,20 +332,10 @@ export const handler = async (
         console.log(`[weekly-report] skip ${cfg.slug} · localHour=${localHour}/dow=${localDow} vs daily=${cfg.send_hour_local} weekly=${cfg.weekly_send_hour_local ?? 15}@dow${cfg.weekly_send_dow ?? 5} (${cfg.timezone})`);
         continue;
       }
-      if (!Array.isArray(cfg.recipients) || cfg.recipients.length === 0) {
-        console.warn(`[weekly-report] ${cfg.slug} — no recipients configured`);
-        await logSend(client, cfg.agency_id, {
-          recipients: [], fromEmail: cfg.from_email, templateKey: cfg.template_key,
-          trigger: 'scheduled', status: 'no_recipients',
-        });
-        runs.push({ ok: false, agency: cfg.slug, status: 'no_recipients' });
-        continue;
-      }
-      const inputs: AgencyRunInputs = {
+      const inputs: Omit<AgencyRunInputs, 'recipients'> = {
         agencyId: cfg.agency_id,
         agencySlug: cfg.slug,
         agencyName: cfg.name,
-        recipients: cfg.recipients as string[],
         fromEmail: cfg.from_email,
         fromName: cfg.from_name,
         templateKey: cfg.template_key,
@@ -355,17 +348,28 @@ export const handler = async (
       // ventana sería la misma o tendría días sin cargar (que contaban como
       // 0: el Diario del 18-oct de DF reportó 271 menciones de 382).
       const coverage = await loadAgencyCoverage(client as PgClientLike, cfg.agency_id);
-      for (const [due, type, key] of [
-        [dailyDue, 'daily', cfg.template_key],
-        [weeklyDue, 'weekly', WEEKLY_TEMPLATE_KEY],
-      ] as Array<[boolean, ReportType, string]>) {
+      // COR-07: cada tipo tiene su lista. Sin destinatarios se salta ESE tipo
+      // (y se anota con su plantilla); el otro sale igual.
+      for (const [due, type, key, recipients] of [
+        [dailyDue, 'daily', cfg.template_key, dailyRecipients],
+        [weeklyDue, 'weekly', WEEKLY_TEMPLATE_KEY, weeklyRecipients],
+      ] as Array<[boolean, ReportType, string, string[]]>) {
         if (!due) continue;
+        if (recipients.length === 0) {
+          console.warn(`[weekly-report] ${cfg.slug} (${type}) — no recipients configured`);
+          await logSend(client, cfg.agency_id, {
+            recipients: [], fromEmail: cfg.from_email, templateKey: key,
+            trigger: 'scheduled', status: 'no_recipients',
+          });
+          runs.push({ ok: false, agency: cfg.slug, reportType: type, status: 'no_recipients' });
+          continue;
+        }
         if (coverage.importFed && !(await hasImportSinceLastSend(client, cfg.agency_id, key, coverage))) {
           console.log(`[weekly-report] skip ${cfg.slug} (${type}) · sin exporte nuevo desde el último envío (último exporte ${coverage.lastIngestedAt?.toISOString() ?? '—'})`);
           runs.push({ ok: true, agency: cfg.slug, reportType: type, status: 'skipped' });
           continue;
         }
-        runs.push(await runForAgency(client, inputs, type, null, { mode: composerMode, dryRun: false, clock }));
+        runs.push(await runForAgency(client, { ...inputs, recipients }, type, null, { mode: composerMode, dryRun: false, clock }));
       }
     }
 
@@ -387,7 +391,7 @@ export const handler = async (
 async function runForAgencyBySlug(client: any, event: InvokePayload, clock: RunClock): Promise<RunResult> {
   const agencyRow = await client.query(
     `SELECT a.id, a.slug, a.name,
-            rc.recipients, rc.from_email, rc.from_name, rc.template_key
+            rc.recipients, rc.weekly_recipients, rc.from_email, rc.from_name, rc.template_key
        FROM agencies a
        LEFT JOIN report_configs rc ON rc.agency_id = a.id
       WHERE a.slug = $1 AND a.is_active = true
@@ -419,8 +423,7 @@ async function runForAgencyBySlug(client: any, event: InvokePayload, clock: RunC
 
   const recipients = event.recipients
     ?? (reportType === 'appointment' ? await resolveAppointmentRecipients(client, appointment!) : null)
-    ?? (a.recipients as string[] | null)
-    ?? [];
+    ?? recipientsFor(a, reportType === 'weekly' ? 'weekly' : 'daily');
   const fromEmail = a.from_email ?? 'agutierrez@populicom.com';
   const fromName = a.from_name ?? DEFAULT_FROM_NAME;
   const templateKey = a.template_key ?? 'daily-sentiment-summary';
@@ -2035,6 +2038,8 @@ async function ensureReportsSchema(client: any): Promise<void> {
   await client.query(`ALTER TABLE report_configs ADD COLUMN IF NOT EXISTS weekly_enabled BOOLEAN NOT NULL DEFAULT true;`);
   await client.query(`ALTER TABLE report_configs ADD COLUMN IF NOT EXISTS weekly_send_dow INTEGER NOT NULL DEFAULT 5;`);
   await client.query(`ALTER TABLE report_configs ADD COLUMN IF NOT EXISTS weekly_send_hour_local INTEGER NOT NULL DEFAULT 15;`);
+  // COR-07 (dic 2026): lista propia del Semanal. NULL = va a la lista del Diario.
+  await client.query(`ALTER TABLE report_configs ADD COLUMN IF NOT EXISTS weekly_recipients JSONB;`);
 
   // Self-heal jul 2026: el template_key histórico 'weekly-sentiment-summary'
   // describía un correo que en realidad es DIARIO. Se renombra una sola vez;
@@ -2094,11 +2099,9 @@ async function ensureReportsSchema(client: any): Promise<void> {
   // (America/Puerto_Rico). Otras agencias inactivas. El ON CONFLICT solo
   // sobreescribe si nadie ha editado la fila desde la UI (updated_by IS NULL).
   //
-  // composer_mode (interpretación v1) NO está en este SET ni en ningún otro
-  // self-heal de esta función: un cambio de modo por SQL no se revierte. Aun
-  // así, al editar report_configs por SQL hay que dejar updated_by NOT NULL:
-  // con updated_by NULL este UPSERT reescribe is_active (todas menos DDEC
-  // quedarían inactivas), send_hour_local, timezone y recipients cada hora.
+  // COR-07 (dic 2026): este seed SOLO inserta la fila de una agencia que no
+  // la tiene. Antes reescribía is_active, hora, zona y destinatarios de toda
+  // fila con updated_by NULL en cada arranque; ya no toca filas existentes.
   const DDEC_RECIPIENTS = [
     'agutierrez@populicom.com',
     'gpaz@populicom.com',
@@ -2118,13 +2121,7 @@ async function ensureReportsSchema(client: any): Promise<void> {
            'Radar by Citizen Echo'
     FROM agencies
     WHERE is_active = true
-    ON CONFLICT (agency_id) DO UPDATE SET
-      is_active = EXCLUDED.is_active,
-      send_hour_local = EXCLUDED.send_hour_local,
-      timezone = EXCLUDED.timezone,
-      recipients = EXCLUDED.recipients,
-      updated_at = NOW()
-    WHERE report_configs.updated_by IS NULL;
+    ON CONFLICT (agency_id) DO NOTHING;
   `, [JSON.stringify(DDEC_RECIPIENTS)]);
 
   // Self-heal: una sola vez, migra la config DDEC de Bogotá a Puerto Rico aun
@@ -2162,26 +2159,8 @@ async function ensureReportsSchema(client: any): Promise<void> {
      WHERE from_name = 'ECO Radar';
   `);
 
-  // Self-heal recipients de DDEC: añade lquinones y grosado si faltan, sin
-  // duplicar y sin tocar otros emails que el usuario haya configurado.
-  await client.query(`
-    UPDATE report_configs rc
-       SET recipients = (
-             SELECT COALESCE(jsonb_agg(DISTINCT email), '[]'::jsonb)
-               FROM jsonb_array_elements_text(
-                 COALESCE(rc.recipients, '[]'::jsonb)
-                 || '["lquinones@populicom.com","grosado@populicom.com"]'::jsonb
-               ) AS email
-           ),
-           updated_at = NOW()
-      FROM agencies a
-     WHERE rc.agency_id = a.id
-       AND a.slug = 'ddecpr'
-       AND NOT (
-         rc.recipients @> '["lquinones@populicom.com"]'::jsonb
-         AND rc.recipients @> '["grosado@populicom.com"]'::jsonb
-       );
-  `);
+  // COR-07 (dic 2026): se retiró la reposición de lquinones@/grosado@ en DDEC.
+  // Los destinatarios se editan en Configuración y nada los vuelve a escribir.
 
   console.log('[weekly-report] reports schema ensured');
 }
