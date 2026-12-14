@@ -981,6 +981,13 @@ async function reprocessNlpErrors(
     ? `m.is_duplicate = false
        AND m.processed_at IS NOT NULL
        AND m.processed_at < NOW() - INTERVAL '3 days'
+       -- UN solo reintento por mención (dic 2026). Al insertar, processed_at
+       -- es igual a ingested_at; cualquier reproceso o backfill lo mueve a
+       -- NOW(). Si ya se movió, la mención ya tuvo su segundo intento y quedó
+       -- sin tópico de forma legítima (spam, solo foto): no se vuelve a pagar.
+       -- Antes se reintentaba cada 3 días para siempre: 649 menciones «baja»
+       -- costaban ~$31 por semana.
+       AND m.processed_at <= m.ingested_at + INTERVAL '1 hour'
        AND NOT EXISTS (SELECT 1 FROM mention_topics mt WHERE mt.mention_id = m.id)`
     : `m.nlp_summary = 'Error en análisis NLP'`;
   const orderBy = action === 'reprocess-unclassified'
