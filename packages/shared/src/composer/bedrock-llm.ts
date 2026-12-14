@@ -33,6 +33,11 @@ export function createBedrockComposerLlm(client: BedrockClientLike, opts: Bedroc
         temperature: req.temperature ?? 0,
         tool: req.tool,
         task: `composer.${req.role}`,
+        // AI-01: el `system` de cada rol (constitución + reglas del equipo) es
+        // igual entre agencias y reintentos. Medido el 13-dic-2026: el de los
+        // correos alcanza el mínimo en Opus 4.6 (4,276 tokens) y en Opus 5.5;
+        // el de la web no (3,988) y ahí la marca no hace nada.
+        cacheSystem: '1h',
       }),
   };
 }
