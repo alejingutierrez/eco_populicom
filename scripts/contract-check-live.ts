@@ -37,6 +37,7 @@
  *       (revela huecos del clasificador, p.ej. SGPR ago-2026).
  */
 import { LambdaClient, InvokeCommand } from '@aws-sdk/client-lambda';
+import { topicCountsQuery } from '../packages/shared/src/aggregations/topic-counts';
 
 const WINDOWS = (process.argv[2] ?? '1,7,30')
   .split(',')
@@ -186,6 +187,26 @@ SELECT COALESCE(bool_and(COALESCE(mu.multi, 0) >= p.prim), true) AS ok,
 ) x`;
 }
 
+// ---------- G8 (MET-04): el conteo único cuadra con el total clasificado ----------
+// Corre el MISMO SQL de `loadTopicCounts` (parámetros en línea: custom-query no
+// los acepta) y comprueba que Σ principal = menciones pertinentes con tópico y
+// que «aparece en» nunca es menor que el principal.
+function g8Query(agencyId: string, days: number): string {
+  const q = topicCountsQuery('X', { startYmd: 'S', endYmd: 'E' }).text
+    .replace(/\$1/g, `'${agencyId}'`)
+    .replace(/\$2::date/g, `((NOW() AT TIME ZONE 'America/Puerto_Rico')::date - ${days})`)
+    .replace(/\$3::date/g, `((NOW() AT TIME ZONE 'America/Puerto_Rico')::date - 1)`);
+  return `SELECT COALESCE(SUM(c.primary_count), 0)::int AS sum_primary,
+       COALESCE(bool_and(c.appears_in >= c.primary_count), true) AS ok,
+       (SELECT COUNT(*)::int FROM (SELECT 1 FROM mentions m, (SELECT 1) z
+          WHERE m.agency_id = '${agencyId}' AND ${UNIVERSE}
+            AND (m.published_at AT TIME ZONE 'America/Puerto_Rico')::date
+                BETWEEN ((NOW() AT TIME ZONE 'America/Puerto_Rico')::date - ${days})
+                    AND ((NOW() AT TIME ZONE 'America/Puerto_Rico')::date - 1)
+            AND EXISTS (SELECT 1 FROM mention_topics mt WHERE mt.mention_id = m.id)) y) AS clasificadas
+  FROM (${q}) c`;
+}
+
 // ---------- G7: WARN — drift/huecos informativos ----------
 function g7Query(agencyId: string, days: number): string {
   return `SELECT * FROM (
@@ -257,6 +278,13 @@ async function main(): Promise<void> {
       console.log(`[G6] ${scope}`);
       report(scope, [
         [`primario ≤ multi en TODOS los tópicos (${g6.topicos})`, g6.ok === true || g6.ok === 'true' || g6.ok === 't', `${g6.topicos} tópicos`],
+      ]);
+
+      const [g8] = await customQuery(g8Query(a.id, days));
+      console.log(`[G8] ${scope}`);
+      report(scope, [
+        ['Σ menciones del tema (conteo único) == pertinentes con tópico', Number(g8.sum_primary) === Number(g8.clasificadas), `${g8.sum_primary} vs ${g8.clasificadas}`],
+        ['«aparece en» ≥ principal en todos los tópicos', g8.ok === true || g8.ok === 'true' || g8.ok === 't', ''],
       ]);
 
       const [g7] = await customQuery(g7Query(a.id, days));
