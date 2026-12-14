@@ -248,7 +248,8 @@ describe('tripwire — predicados de universo por endpoint', () => {
   // lo prueba `universe-routes.test.ts` con un cliente espía.
   const UNIVERSE_BUILDERS: Array<{ file: string; needle: string; expected: number }> = [
     // 5 consultas crudas (`${uni}`) + 5 de Drizzle (`${sql.raw(uni)}`); baseWhere usa strictUniverseCond.
-    { file: 'apps/web/src/app/api/eco-data/route.ts', needle: '${uni}', expected: 5 },
+    // MET-04: el conteo de TOPICS salió a `loadTopicCounts` (@eco/shared), que arma su propio filtro.
+    { file: 'apps/web/src/app/api/eco-data/route.ts', needle: '${uni}', expected: 3 },
     { file: 'apps/web/src/app/api/eco-data/route.ts', needle: '${sql.raw(uni)}', expected: 5 },
     { file: 'apps/web/src/app/api/eco-data/route.ts', needle: "universeFilterSql(uopts, 'm.')", expected: 1 },
     { file: 'apps/web/src/app/api/exec-overview/route.ts', needle: 'universeFilterSql(universeOptsForSlug', expected: 1 },

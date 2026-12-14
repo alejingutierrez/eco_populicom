@@ -3306,6 +3306,38 @@ function TopicHallazgos({ rows, onSelect }) {
 
 // Cuadrante volumen × % negativo, con flecha desde la ventana previa y el
 // detalle del tópico en un panel lateral.
+// MET-04: UNA sola descripción por tópico y periodo (/api/eco-topic-description,
+// con caché). La usan el detalle del tópico y el panel lateral del cuadrante;
+// antes el panel leía otro texto (`topics.description`), con otras cifras.
+function useTopicDescription(slug) {
+  const [desc, setDesc] = React.useState({ status: 'loading', text: null, generatedAt: null });
+  React.useEffect(() => {
+    if (!slug) { setDesc({ status: 'empty', text: null, generatedAt: null }); return undefined; }
+    let cancelled = false;
+    // La ventana que se ve (D.PERIOD), no una recalculada desde localStorage:
+    // así la descripción habla del mismo periodo que las cifras de la página.
+    const params = new URLSearchParams();
+    const agency = localStorage.getItem('eco.agency');
+    const period = localStorage.getItem('eco.period') || window.ECO_DEFAULT_PERIOD || '7D';
+    const w = ecoDataWindow();
+    if (agency) params.set('agency', agency);
+    params.set('period', period);
+    if (w.from && w.to) { params.set('from', w.from); params.set('to', w.to); }
+    params.set('topic', slug);
+    setDesc({ status: 'loading', text: null, generatedAt: null });
+    ecoFetchAuthed('/api/eco-topic-description?' + params.toString(), { cache: 'no-store', credentials: 'same-origin' })
+      .then(d => {
+        if (cancelled) return;
+        if (d.status === 'ready') setDesc({ status: 'ready', text: d.description, generatedAt: d.generatedAt });
+        else if (d.status === 'empty') setDesc({ status: 'empty', text: null, generatedAt: null });
+        else setDesc({ status: 'error', text: null, generatedAt: null });
+      })
+      .catch(() => { if (!cancelled) setDesc({ status: 'error', text: null, generatedAt: null }); });
+    return () => { cancelled = true; };
+  }, [slug]);
+  return desc;
+}
+
 function TopicQuadrant({ rows, onSelect }) {
   const [ref, w] = useChartWidth(640);
   const pts = rows.filter((r) => r.count >= 3 || (r.prev || 0) >= 3);
@@ -3344,6 +3376,7 @@ function TopicQuadrant({ rows, onSelect }) {
   });
   const periphery = pts.filter((row) => !labelled(row));
   const s = rows.find((row) => row.slug === sel) || null;
+  const sDesc = useTopicDescription(s ? s.slug : null);
   const maxSub = s ? Math.max(1, ...s.subs.map((z) => z.count)) : 1;
   return (
     <div style={{ display: 'grid', gridTemplateColumns: window.ecoCols('minmax(0,1.6fr) minmax(0,1fr)', '1fr'), gap: 'var(--sp-3)', alignItems: 'start' }}>
@@ -3415,9 +3448,9 @@ function TopicQuadrant({ rows, onSelect }) {
               <span><b className="num" style={{ color: s.negPct >= 20 ? 'var(--neg)' : 'var(--text)' }}>{s.negPct}%</b> neg.</span>
               <TopicChange count={s.count} prev={s.prev} />
             </div>
-            {s.description && (
+            {sDesc.status === 'ready' && sDesc.text && (
               <p style={{ fontSize: 'var(--fs-body-sm)', lineHeight: 1.55, color: 'var(--text-2)', margin: 'var(--sp-3) 0' }}
-                dangerouslySetInnerHTML={{ __html: sanitizeBriefingHtml(s.description.length > 320 ? s.description.slice(0, 317) + '…' : s.description) }} />
+                dangerouslySetInnerHTML={{ __html: sanitizeBriefingHtml(sDesc.text.length > 320 ? sDesc.text.slice(0, 317) + '…' : sDesc.text) }} />
             )}
             {s.subs.length > 0 && (
               <div style={{ marginTop: 'var(--sp-2)' }}>
@@ -3610,30 +3643,7 @@ function TopicDetail({ topic, subs, onBack, onMentionClick }) {
   // periodo activo. Si está en caché → ready inmediato. Si no, el endpoint
   // invoca Bedrock síncronamente (~3-10s) y persiste; al volver, ya queda
   // guardada para futuras peticiones.
-  const [desc, setDesc] = React.useState({ status: 'loading', text: null, generatedAt: null });
-  React.useEffect(() => {
-    let cancelled = false;
-    // La ventana que se ve (D.PERIOD), no una recalculada desde localStorage:
-    // así la descripción habla del mismo periodo que las cifras de la página.
-    const params = new URLSearchParams();
-    const agency = localStorage.getItem('eco.agency');
-    const period = localStorage.getItem('eco.period') || window.ECO_DEFAULT_PERIOD || '7D';
-    const w = ecoDataWindow();
-    if (agency) params.set('agency', agency);
-    params.set('period', period);
-    if (w.from && w.to) { params.set('from', w.from); params.set('to', w.to); }
-    params.set('topic', topic.slug);
-    setDesc({ status: 'loading', text: null, generatedAt: null });
-    ecoFetchAuthed('/api/eco-topic-description?' + params.toString(), { cache: 'no-store', credentials: 'same-origin' })
-      .then(d => {
-        if (cancelled) return;
-        if (d.status === 'ready') setDesc({ status: 'ready', text: d.description, generatedAt: d.generatedAt });
-        else if (d.status === 'empty') setDesc({ status: 'empty', text: null, generatedAt: null });
-        else setDesc({ status: 'error', text: null, generatedAt: null });
-      })
-      .catch(() => { if (!cancelled) setDesc({ status: 'error', text: null, generatedAt: null }); });
-    return () => { cancelled = true; };
-  }, [topic.slug]);
+  const desc = useTopicDescription(topic.slug);
 
   // --- (3) Tabla de menciones del tópico ----------------------------
   const [mentionsState, setMentionsState] = React.useState({ loading: true, mentions: [], total: 0 });

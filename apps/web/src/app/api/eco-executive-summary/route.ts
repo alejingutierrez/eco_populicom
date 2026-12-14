@@ -551,7 +551,7 @@ async function loadSamples(
               p.page_type AS source,
               (SELECT t.name FROM mention_topics mt JOIN topics t ON t.id = mt.topic_id
                 WHERE mt.mention_id = p.id
-                ORDER BY mt.confidence DESC NULLS LAST LIMIT 1) AS topic
+                ORDER BY mt.confidence DESC NULLS LAST, mt.topic_id ASC LIMIT 1) AS topic
          FROM picked p
         ORDER BY p.eng DESC`,
       [agencyId, sinceIso, untilIso, s, alt, half, SAMPLES_PER_SENTIMENT - half],

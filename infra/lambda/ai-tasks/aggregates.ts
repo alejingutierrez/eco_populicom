@@ -208,7 +208,7 @@ export async function loadSamples(
                 t.name AS topic, s.name AS subtopic, mu.name AS municipality
            FROM mentions m
            LEFT JOIN LATERAL (
-             SELECT topic_id, subtopic_id FROM mention_topics WHERE mention_id = m.id ORDER BY confidence DESC NULLS LAST LIMIT 1
+             SELECT topic_id, subtopic_id FROM mention_topics WHERE mention_id = m.id ORDER BY confidence DESC NULLS LAST, topic_id ASC LIMIT 1
            ) mt ON true
            LEFT JOIN topics t ON t.id = mt.topic_id
            LEFT JOIN subtopics s ON s.id = mt.subtopic_id
@@ -404,7 +404,7 @@ export async function loadTodaySamples(client: any, agencyId: string, endYmd: st
             t.name AS topic, mu.name AS municipality
        FROM mentions m
        LEFT JOIN LATERAL (
-         SELECT topic_id FROM mention_topics WHERE mention_id = m.id ORDER BY confidence DESC NULLS LAST LIMIT 1
+         SELECT topic_id FROM mention_topics WHERE mention_id = m.id ORDER BY confidence DESC NULLS LAST, topic_id ASC LIMIT 1
        ) mt ON true
        LEFT JOIN topics t ON t.id = mt.topic_id
        LEFT JOIN LATERAL (

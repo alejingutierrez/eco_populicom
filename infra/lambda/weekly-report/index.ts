@@ -58,6 +58,7 @@ import {
   buildSubject,
   closedWindowYmdInTZ,
   loadAgencyCoverage,
+  loadTopicCounts as loadSharedTopicCounts,
   reportWindowNow,
   type AgencyCoverage,
   ymdInTimeZone,
@@ -107,6 +108,7 @@ import {
   type ComposerMode,
 } from './composer-mode';
 import { recipientsFor } from './recipients';
+import { MAIL_UNIVERSE } from './composer-data';
 import {
   buildDailyComposerInput,
   composeWithDeadline,
@@ -1212,8 +1214,11 @@ function buildEmailMetrics(cur: WindowMetrics, prev: WindowMetrics): NonNullable
 
 interface TopicWindowCount {
   topic: string;
+  /** Menciones cuyo tema principal es este. */
   total: number;
   negative: number;
+  /** Menciones donde aparece (principal o secundario). */
+  appearsIn?: number;
 }
 
 /**
@@ -1229,32 +1234,12 @@ async function loadTopicCounts(
   startYmd: string,
   endYmd: string,
 ): Promise<TopicWindowCount[]> {
-  const r = await client.query(
-    `SELECT t.name AS topic,
-            COUNT(*)::int AS total,
-            COUNT(*) FILTER (WHERE pt.sentiment = 'negativo')::int AS negative
-       FROM (
-         SELECT m.id,
-                COALESCE(m.nlp_sentiment, m.bw_sentiment) AS sentiment,
-                (SELECT topic_id FROM mention_topics
-                  WHERE mention_id = m.id
-                  ORDER BY confidence DESC NULLS LAST, topic_id ASC LIMIT 1) AS topic_id
-           FROM mentions m
-          WHERE m.agency_id = $1
-            AND m.is_duplicate = false
-            AND (m.published_at AT TIME ZONE 'America/Puerto_Rico')::date >= $2::date
-            AND (m.published_at AT TIME ZONE 'America/Puerto_Rico')::date <= $3::date
-       ) pt
-       JOIN topics t ON t.id = pt.topic_id
-      GROUP BY t.name
-      ORDER BY total DESC`,
-    [agencyId, startYmd, endYmd],
-  );
-  return r.rows.map((row: any) => ({
-    topic: row.topic,
-    total: Number(row.total),
-    negative: Number(row.negative),
-  }));
+  // MET-04: conteo único (tema principal, mismo universo que el panel). Antes
+  // esta consulta no filtraba pertinencia y contaba también la «baja».
+  const rows = await loadSharedTopicCounts(client as PgClientLike, agencyId, { startYmd, endYmd }, MAIL_UNIVERSE);
+  return rows
+    .filter((r) => r.primary > 0)
+    .map((r) => ({ topic: r.topic, total: r.primary, negative: r.negative, appearsIn: r.appearsIn }));
 }
 
 /** Lo que el semanal carga de la base: ventanas, reportes, métricas y tópicos de las dos semanas. */
@@ -1338,6 +1323,7 @@ async function buildWeeklySummaryEmail(
       delta: formatDelta(t.cur, t.prev, { kind: 'percent', decimals: 0 }),
       // Concentración negativa del tópico esta semana (columna "% neg.").
       negShare: t.cur > 0 ? Math.round((negatives / t.cur) * 100) : null,
+      appearsIn: curTopicMap.get(t.topic)?.appearsIn,
     };
   });
 
@@ -2317,7 +2303,7 @@ async function loadSamples(
               t.name AS topic, s.name AS subtopic, mu.name AS municipality
          FROM mentions m
          LEFT JOIN LATERAL (
-           SELECT topic_id, subtopic_id FROM mention_topics WHERE mention_id = m.id ORDER BY confidence DESC NULLS LAST LIMIT 1
+           SELECT topic_id, subtopic_id FROM mention_topics WHERE mention_id = m.id ORDER BY confidence DESC NULLS LAST, topic_id ASC LIMIT 1
          ) mt ON true
          LEFT JOIN topics t ON t.id = mt.topic_id
          LEFT JOIN subtopics s ON s.id = mt.subtopic_id
@@ -2362,7 +2348,7 @@ async function loadTodaySamples(client: any, agencyId: string, todayYmd: string)
             t.name AS topic, mu.name AS municipality
        FROM mentions m
        LEFT JOIN LATERAL (
-         SELECT topic_id FROM mention_topics WHERE mention_id = m.id ORDER BY confidence DESC NULLS LAST LIMIT 1
+         SELECT topic_id FROM mention_topics WHERE mention_id = m.id ORDER BY confidence DESC NULLS LAST, topic_id ASC LIMIT 1
        ) mt ON true
        LEFT JOIN topics t ON t.id = mt.topic_id
        LEFT JOIN LATERAL (

@@ -111,3 +111,7 @@ Si se hace 1 sin 3, las dos externas reciben el Semanal dos veces.
 
 1. ¿Las dos externas de DDEC deben recibir también el Diario, o se quedan solo con el Semanal? El spec asume solo Semanal.
 2. `weekly_report_optin` queda como registro histórico. ¿Lo retiramos o lo dejamos?
+
+### Decisiones (13-dic-2026)
+
+- Las dos personas externas de DDEC reciben solo el Semanal.

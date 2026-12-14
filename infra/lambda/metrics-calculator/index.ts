@@ -1410,7 +1410,13 @@ async function fireCrisisAlert(
             (COUNT(*) FILTER (WHERE COALESCE(m.nlp_sentiment, m.bw_sentiment) = 'negativo')::float
               / NULLIF(COUNT(*), 0)) AS neg_share
        FROM mentions m
-       JOIN mention_topics mt ON mt.mention_id = m.id
+       -- MET-04: cada mención cuenta en su tópico PRINCIPAL (mismo desempate
+       -- que el panel y los correos), no en todos los que toca.
+       JOIN LATERAL (
+         SELECT topic_id FROM mention_topics
+          WHERE mention_id = m.id
+          ORDER BY confidence DESC NULLS LAST, topic_id ASC LIMIT 1
+       ) mt ON true
        JOIN topics t ON t.id = mt.topic_id
       WHERE m.agency_id = $1
         AND m.is_duplicate = false

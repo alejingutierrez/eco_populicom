@@ -104,3 +104,8 @@ La fecha del 18-dic cubre el código y el despliegue. El criterio 1 pide 7 días
 
 1. Si la clasificación no alcanza el mínimo en Opus 4.6, ¿la dejamos sin caché (recomendado) o abrimos una evaluación para pasarla a un modelo con mínimo menor? La prueba del 10-dic con modelos más baratos no dio la calidad necesaria.
 2. ¿Aceptas que AI-01 se cierre el 28-dic, cuando haya 7 días de medición, y no el 18?
+
+### Decisiones (13-dic-2026)
+
+- Si la clasificación no llega al mínimo de caché, se queda sin caché (no se infla el prompt).
+- Cierra el 28-dic-2026, con medición de 7 días.
