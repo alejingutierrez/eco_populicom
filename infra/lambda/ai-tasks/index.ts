@@ -105,7 +105,7 @@ import { createBedrockComposerLlm } from '@eco/shared/src/composer/bedrock-llm';
 // — solo este lambda (y otros consumers que tengan @aws-sdk/client-bedrock-
 // runtime instalado) lo importan directamente. Tool-use con input_schema es
 // preferido vs JSON crudo (feedback_bedrock_tool_use).
-import { invokeClaudeWithTool } from '@eco/shared/src/bedrock';
+import { invokeClaudeWithTool } from '@eco/shared/src/llm';
 
 // JSON Schemas para tool-use. Bedrock garantiza el shape del input — el modelo
 // no puede devolver comillas/saltos sin escapar que rompan JSON.parse, problema
@@ -316,6 +316,7 @@ async function runBriefingMode(
     // parser (feedback_bedrock_tool_use). Mantenemos la abstracción
     // runBriefingMode de main para los 3 modos (signal / emerging / crisis).
     const parsed = await invokeClaudeWithTool<BriefingOutput>({
+      task: 'ai-tasks.briefing',
       client: bedrock,
       systemPrompt,
       userPrompt: buildPrompt(),
@@ -804,6 +805,7 @@ async function generateTopicDescriptionsFor(
       const samples = await loadTopicSamples(client, agency, t.id, since);
       const prompt = buildTopicDescriptionPrompt(agg, samples);
       const parsed = await invokeClaudeWithTool<{ description?: string }>({
+        task: 'ai-tasks.topic-description',
         client: bedrock,
         systemPrompt: TOPIC_DESCRIPTION_SYSTEM_PROMPT,
         userPrompt: prompt,
@@ -1091,6 +1093,7 @@ async function generatePeriodInsightsFor(
     const samples = await loadSamples(client, agency.id, periodStart, periodEnd);
     const insightsPrompt = buildSentimentInsightsPrompt(aggregates, samples);
     const insightsPromise = invokeClaudeWithTool<PeriodInsightsOutput>({
+      task: 'ai-tasks.period-insights',
       client: bedrock,
       systemPrompt: INSIGHTS_SYSTEM_PROMPT,
       userPrompt: insightsPrompt,
@@ -1136,6 +1139,7 @@ async function generatePeriodInsightsFor(
     type SummaryOut = { summary: string; headline: string | null; highlights: string[]; peakLabels: Array<{ date: string; label: string }>; heroIndex: number | null };
     const trySummary = async (maxTokens: number): Promise<SummaryOut | null> => {
       const sum = await invokeClaudeWithTool<{ summary: string; headline?: unknown; highlights?: unknown; peak_labels?: unknown; hero_index?: unknown }>({
+        task: 'ai-tasks.period-summary',
         client: bedrock,
         systemPrompt: INSIGHTS_SYSTEM_PROMPT,
         userPrompt: summaryPrompt,
@@ -1314,6 +1318,7 @@ async function generatePeriodInsightsWithComposer(
       const t0 = Date.now();
       try {
         const raw = await invokeClaudeWithTool<unknown>({
+          task: 'ai-tasks.peaks',
           client: bedrock,
           systemPrompt: PEAKS_SYSTEM,
           userPrompt: buildPeaksPrompt(texts.headline, peaks,
@@ -1485,6 +1490,7 @@ async function generateMetricInsightFor(
     }
     const prompt = buildCachedMetricInsightPrompt(promptInput);
     const parsed = await invokeClaudeWithTool<{ insight: string }>({
+      task: 'ai-tasks.metric-insight',
       client: bedrock,
       systemPrompt: CACHED_METRIC_INSIGHT_SYSTEM_PROMPT,
       userPrompt: prompt,

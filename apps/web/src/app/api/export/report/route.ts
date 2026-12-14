@@ -142,8 +142,9 @@ async function analyze<T>(
 ): Promise<T | null> {
   try {
     const { getBedrockClient } = await import('@/lib/bedrock-client');
-    const { invokeClaudeWithTool } = await import('@eco/shared/src/bedrock');
+    const { invokeClaudeWithTool } = await import('@eco/shared/src/llm');
     const out = await invokeClaudeWithTool<T>({
+      task: `web.export-report.${tool.name}`,
       client: getBedrockClient(),
       systemPrompt: REPORT_SYSTEM_PROMPT,
       userPrompt: prompt,

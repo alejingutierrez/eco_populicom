@@ -59,7 +59,7 @@ import {
   type ExecutiveSummaryMentionSample,
   type ExecutiveSummaryOutput,
 } from '@eco/shared';
-import { invokeClaudeWithTool } from '@eco/shared/src/bedrock';
+import { invokeClaudeWithTool } from '@eco/shared/src/llm';
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { resolveAgencyId } from '@/lib/agency';
 import { requireAuth } from '@/lib/auth/require-admin';
@@ -311,6 +311,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     };
 
     const output = await invokeClaudeWithTool<ExecutiveSummaryOutput>({
+      task: 'web.executive-summary',
       client: getBedrock(),
       systemPrompt: EXECUTIVE_SUMMARY_SYSTEM_PROMPT,
       userPrompt: buildExecutiveSummaryPrompt(aggregates),

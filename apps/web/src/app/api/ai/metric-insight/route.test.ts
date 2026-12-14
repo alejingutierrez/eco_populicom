@@ -51,7 +51,7 @@ jest.mock('@eco/shared', () => {
     },
   };
 });
-jest.mock('@eco/shared/src/bedrock', () => ({ invokeClaudeWithTool: (o: unknown) => mockLegacyInvoke(o) }));
+jest.mock('@eco/shared/src/llm', () => ({ invokeClaudeWithTool: (o: unknown) => mockLegacyInvoke(o) }));
 jest.mock('@/lib/bedrock-client', () => ({
   getBedrockClient: () => ({}),
   getComposerLlm: () => ({

@@ -1951,7 +1951,7 @@ async function generateAppointmentSummary(
   }
   const prompt = buildAppointmentSummaryPrompt(inputs);
   try {
-    const parsed = await invokeClaudeWithTool<{ headline?: unknown; summary?: unknown; reception?: unknown; highlights?: unknown }>(
+    const parsed = await callToolWithFallback<{ headline?: unknown; summary?: unknown; reception?: unknown; highlights?: unknown }>(
       INSIGHTS_SYSTEM_PROMPT,
       prompt,
       2400,
@@ -2470,7 +2470,7 @@ async function loadMentionThumbnails(client: any, ids: string[]): Promise<Map<st
  * por comillas o saltos de línea no escapados que rompen `JSON.parse` cuando
  * pedimos JSON en texto plano. Bedrock garantiza la forma del `tool_use`.
  */
-async function invokeClaudeWithTool<T>(
+async function callToolWithFallback<T>(
   systemPrompt: string,
   userPrompt: string,
   maxTokens: number,
@@ -2510,7 +2510,7 @@ async function generateInsights(
   }
   const prompt = buildSentimentInsightsPrompt(aggregates, samples);
   try {
-    const parsed = await invokeClaudeWithTool<{ negative?: unknown; neutral?: unknown; positive?: unknown }>(
+    const parsed = await callToolWithFallback<{ negative?: unknown; neutral?: unknown; positive?: unknown }>(
       INSIGHTS_SYSTEM_PROMPT,
       prompt,
       1500,
@@ -2565,7 +2565,7 @@ async function generateDailySummary(
   }
   const prompt = buildDailySummaryPrompt(aggregates, todaySamples, todayYmd);
   try {
-    const parsed = await invokeClaudeWithTool<{ headline?: unknown; paragraph?: unknown; highlights?: unknown }>(
+    const parsed = await callToolWithFallback<{ headline?: unknown; paragraph?: unknown; highlights?: unknown }>(
       INSIGHTS_SYSTEM_PROMPT,
       prompt,
       1500,
@@ -2614,7 +2614,7 @@ async function generateWeeklyComparison(
   }
   const prompt = buildWeeklySummaryPrompt(inputs);
   try {
-    const parsed = await invokeClaudeWithTool<{ headline?: unknown; summary?: unknown; highlights?: unknown }>(
+    const parsed = await callToolWithFallback<{ headline?: unknown; summary?: unknown; highlights?: unknown }>(
       INSIGHTS_SYSTEM_PROMPT,
       prompt,
       2000,

@@ -1,19 +1,16 @@
 /**
- * LEGADO (AI-01). Envoltura de compatibilidad sobre la conexión única
- * (`./llm`). No hace llamadas propias a Bedrock: `invokeClaude`,
- * `invokeClaudeWithTool` e `invokeClaudeStream` conservan su firma y delegan
- * en `createLlm`, que arma el cuerpo que cada modelo acepta (4.6 y 5.x) y
- * registra tarea, modelo, tokens y costo.
- *
- * Código nuevo: usar `createLlm` de `@eco/shared/src/llm` directamente.
+ * Llamadas de un solo paso sobre la conexión única (AI-01): una herramienta
+ * forzada, un stream de texto o un texto. Son parte de `./llm`; no hay otra
+ * conexión con Claude. `task` es OBLIGATORIO: toda llamada queda registrada
+ * con su nombre (`ai-tasks.briefing`, `web.chat`…).
  *
  * El cliente Bedrock se pasa por dependency injection y el SDK se importa en
- * dinámico dentro de `./llm/client`, para que el bundler de Next.js no intente
+ * dinámico dentro de `./client`, para que el bundler de Next.js no intente
  * resolver `@aws-sdk/client-bedrock-runtime` (que no es dep de apps/web).
  */
-import { createLlm, textOf } from './llm/client';
-import { capsOf } from './llm/models';
-import type { LlmUsage } from './llm/usage';
+import { createLlm, textOf } from './client';
+import { capsOf } from './models';
+import type { LlmUsage } from './usage';
 
 // Estructural y `any`-friendly: el caller pasa su propia instancia ya tipada
 // (típicamente `BedrockRuntimeClient` de @aws-sdk/client-bedrock-runtime).
@@ -33,8 +30,8 @@ export interface InvokeClaudeOptions {
   fallbackModel?: string | null;
   /** 0..1; default 0 — determinismo casi total para insights y briefings. Los modelos 5.x la ignoran. */
   temperature?: number;
-  /** Nombre de la tarea para el registro de uso (`ai-tasks.briefing`, `web.chat`…). */
-  task?: string;
+  /** Nombre de la tarea para el registro de uso (`ai-tasks.briefing`, `web.chat`…). Obligatorio. */
+  task: string;
 }
 
 export const DEFAULT_PRIMARY_MODEL = 'us.anthropic.claude-opus-4-6-v1';
@@ -77,13 +74,12 @@ function orderedModels(opts: { primaryModel?: string; fallbackModel?: string | n
   return { primary, fallbacks: fallback && fallback !== primary ? [fallback] : [] };
 }
 
-/** @deprecated Usar `createLlm(client).structured(...)` de `@eco/shared/src/llm`. */
 export async function invokeClaudeWithTool<TInput = unknown>(
   opts: InvokeClaudeWithToolOptions<TInput>,
 ): Promise<TInput> {
   const { primary, fallbacks } = orderedModels(opts);
-  const { value } = await createLlm(opts.client, { warn: (m) => console.warn(m.replace('[llm]', '[bedrock]')) }).structured<TInput>({
-    task: opts.task ?? `legacy.tool.${opts.tool.name}`,
+  const { value } = await createLlm(opts.client, { warn: (m) => console.warn(m) }).structured<TInput>({
+    task: opts.task,
     model: primary,
     fallbackModels: fallbacks,
     maxTokens: opts.maxTokens,
@@ -131,8 +127,8 @@ export async function* invokeClaudeStream(
     ? opts.messages.map((m) => ({ role: m.role, content: m.content }))
     : [{ role: 'user' as const, content: opts.userPrompt ?? '' }];
 
-  const gen = createLlm(opts.client, { warn: (m) => console.warn(m.replace('[llm]', '[bedrock]')) }).streamEvents({
-    task: opts.task ?? 'legacy.stream',
+  const gen = createLlm(opts.client, { warn: (m) => console.warn(m) }).streamEvents({
+    task: opts.task,
     model: primary,
     fallbackModels: fallbacks,
     maxTokens: opts.maxTokens,
@@ -173,11 +169,10 @@ export async function* invokeClaudeStream(
  * Prefer invokeClaudeWithTool() para nuevos callers — JSON crudo se rompe con
  * comillas/saltos no escapados.
  */
-/** @deprecated Usar `createLlm(client).create(...)` de `@eco/shared/src/llm`. */
 export async function invokeClaude(opts: InvokeClaudeOptions): Promise<string> {
   const { primary, fallbacks } = orderedModels(opts);
-  const res = await createLlm(opts.client, { warn: (m) => console.warn(m.replace('[llm]', '[bedrock]')) }).create({
-    task: opts.task ?? 'legacy.text',
+  const res = await createLlm(opts.client, { warn: (m) => console.warn(m) }).create({
+    task: opts.task,
     model: primary,
     fallbackModels: fallbacks,
     maxTokens: opts.maxTokens,

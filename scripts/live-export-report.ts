@@ -40,7 +40,7 @@ import { formatPeriodLabel, formatUpdatedAtLabel } from '../packages/shared/src/
 import { buildSentimentReport } from '../packages/shared/src/aggregations/sentiment-report.ts';
 import { buildReportDetail } from '../packages/shared/src/aggregations/report-detail.ts';
 import { loadMetricsForWindow } from '../packages/shared/src/metrics.ts';
-import { invokeClaudeWithTool } from '../packages/shared/src/bedrock.ts';
+import { invokeClaudeWithTool } from '../packages/shared/src/llm/calls.ts';
 import type { PgClientLike } from '../packages/shared/src/aggregations/sentiment-report.ts';
 import {
   REPORT_SYSTEM_PROMPT,
@@ -129,6 +129,7 @@ async function analyze(
   const t0 = Date.now();
   try {
     const value = await invokeClaudeWithTool({
+      task: `script.export-report.${tool.name}`,
       client: bedrock,
       systemPrompt: REPORT_SYSTEM_PROMPT,
       userPrompt: prompt,
