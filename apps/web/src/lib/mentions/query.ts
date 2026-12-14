@@ -496,7 +496,17 @@ export async function queryMentions(
     }
   }
 
-  if (subtopicName) {
+  // MET-04: con topicMode=primary el subtópico es el de la fila PRINCIPAL de la
+  // mención (la misma de la que sale el conteo de SUBTOPICS en /api/eco-data).
+  if (subtopicName && searchParams.get('topicMode') === 'primary') {
+    conditions.push(sql`(
+      SELECT mt.subtopic_id FROM mention_topics mt
+       WHERE mt.mention_id = ${mentions.id}
+       ORDER BY mt.confidence DESC NULLS LAST, mt.topic_id ASC
+       LIMIT 1
+    ) IN (SELECT s.id FROM subtopics s JOIN topics t ON t.id = s.topic_id
+           WHERE s.name = ${subtopicName} AND t.agency_id = ${agencyId}::uuid)` as any);
+  } else if (subtopicName) {
     conditions.push(sql`EXISTS (
       SELECT 1 FROM mention_topics mt
         JOIN subtopics s ON s.id = mt.subtopic_id

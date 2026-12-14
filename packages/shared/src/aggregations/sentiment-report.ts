@@ -400,20 +400,24 @@ async function loadTopicsTable(
           AND (m.published_at AT TIME ZONE 'America/Puerto_Rico')::date <= $3::date
         GROUP BY mt.topic_id
      )
-     SELECT p.topic_id_key,
-            p.topic,
+     SELECT COALESCE(p.topic_id_key, mu.topic_id_key) AS topic_id_key,
+            COALESCE(p.topic, t2.name) AS topic,
             p.subtopics,
-            p.primary_count,
-            GREATEST(COALESCE(mu.multi_count, 0) - p.primary_count, 0)::int AS secondary_count,
-            p.negative,
-            p.neutral,
-            p.positive
+            COALESCE(p.primary_count, 0)::int AS primary_count,
+            GREATEST(COALESCE(mu.multi_count, 0) - COALESCE(p.primary_count, 0), 0)::int AS secondary_count,
+            COALESCE(p.negative, 0)::int AS negative,
+            COALESCE(p.neutral, 0)::int AS neutral,
+            COALESCE(p.positive, 0)::int AS positive
+       -- MET-04: FULL JOIN para listar también los tópicos que solo aparecen
+       -- como secundarios (primary_count = 0).
        FROM primaries p
-       LEFT JOIN multi mu ON mu.topic_id_key = p.topic_id_key
-      ORDER BY p.primary_count DESC`,
+       FULL JOIN multi mu ON mu.topic_id_key = p.topic_id_key
+       LEFT JOIN topics t2 ON t2.id::text = mu.topic_id_key
+      ORDER BY 4 DESC, 5 DESC, 1 ASC`,
     [agencyId, startYmd, endYmd],
   );
 
+  const keyByTopic = new Map(r.rows.map((row) => [row.topic, String(row.topic_id_key)]));
   const allRows: TopicTableRow[] = r.rows.map((row): TopicTableRow => ({
     topic: row.topic,
     subtopics: ((row.subtopics ?? []) as string[]).slice(0, 3).join(' · '),
@@ -432,12 +436,32 @@ async function loadTopicsTable(
   const rest = classified.slice(TOP_N_TOPICS);
 
   const result: TopicTableRow[] = [...top];
+  // MET-04: «aparece en» de «Otros tópicos» son menciones DISTINTAS que tocan
+  // alguno de los tópicos plegados; sumar el de cada tópico contaba dos veces
+  // la mención que toca dos de ellos.
+  let restSecondary = 0;
+  if (rest.length > 0) {
+    const restIds = rest.map((row) => Number(keyByTopic.get(row.topic))).filter((n) => Number.isInteger(n));
+    const d = await client.query<{ n: number | string }>(
+      `SELECT COUNT(DISTINCT m.id)::int AS n
+         FROM mentions m
+         JOIN mention_topics mt ON mt.mention_id = m.id
+        WHERE m.agency_id = $1
+          ${universeFilterSql(opts, 'm.')}
+          AND (m.published_at AT TIME ZONE 'America/Puerto_Rico')::date >= $2::date
+          AND (m.published_at AT TIME ZONE 'America/Puerto_Rico')::date <= $3::date
+          AND mt.topic_id = ANY($4::int[])`,
+      [agencyId, startYmd, endYmd, restIds],
+    );
+    const restPrimary = rest.reduce((s, row) => s + row.total, 0);
+    restSecondary = Math.max(0, Number(d.rows[0]?.n ?? 0) - restPrimary);
+  }
   if (rest.length > 0) {
     result.push({
       topic: `Otros tópicos (${rest.length})`,
       subtopics: '',
       total: rest.reduce((s, r) => s + r.total, 0),
-      secondaryCount: rest.reduce((s, r) => s + r.secondaryCount, 0),
+      secondaryCount: restSecondary,
       negative: rest.reduce((s, r) => s + r.negative, 0),
       neutral: rest.reduce((s, r) => s + r.neutral, 0),
       positive: rest.reduce((s, r) => s + r.positive, 0),

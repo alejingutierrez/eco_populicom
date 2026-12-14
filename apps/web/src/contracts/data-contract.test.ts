@@ -313,9 +313,10 @@ describe('tripwire — predicados de universo por endpoint', () => {
   // (universe.ts), la ÚNICA fuente del predicado: si alguien vuelve a escribir
   // a mano `is_duplicate = false` o el filtro de pertinencia en una de las 5
   // queries, este test falla.
-  test('sentiment-report compartido: un universeFilterSql por query (5) y tie-break canónico', () => {
+  test('sentiment-report compartido: un universeFilterSql por query (6) y tie-break canónico', () => {
     const src = read('packages/shared/src/aggregations/sentiment-report.ts');
-    expect(count(src, 'universeFilterSql(opts')).toBe(5);
+    // 6 desde MET-04: «Otros tópicos» cuenta menciones distintas en su propia consulta.
+    expect(count(src, 'universeFilterSql(opts')).toBe(6);
     expect(count(src, PERT_SQL)).toBe(0);
     expect(count(src, '\n        AND is_duplicate = false')).toBe(0);
     expect(src).toContain('confidence DESC NULLS LAST, topic_id ASC');
