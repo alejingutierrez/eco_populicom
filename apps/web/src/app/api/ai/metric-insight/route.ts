@@ -411,11 +411,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 /**
  * Invoca Claude vía Bedrock. El SDK se carga dinámicamente para que el
  * bundler de Next.js no lo arrastre al build de páginas — sigue el mismo
- * patrón que `packages/shared/src/bedrock.ts`.
+ * patrón que `packages/shared/src/llm/calls.ts`.
  */
 async function generateInterpretation(input: MetricInsightInput): Promise<string> {
   const { getBedrockClient } = await import('@/lib/bedrock-client');
-  const { invokeClaudeWithTool } = await import('@eco/shared/src/bedrock');
+  const { invokeClaudeWithTool } = await import('@eco/shared/src/llm');
 
   // Tool-use con input_schema en vez de invokeClaude + JSON.parse: Bedrock
   // garantiza el shape del input, así una comilla o salto sin escapar ya no
@@ -423,6 +423,7 @@ async function generateInterpretation(input: MetricInsightInput): Promise<string
   // (feedback_bedrock_tool_use). El try/catch → buildRuleBasedInsight del caller
   // se conserva para fallos de red/modelo.
   const parsed = await invokeClaudeWithTool<{ interpretation?: string }>({
+    task: 'web.metric-insight',
     client: getBedrockClient(),
     systemPrompt: METRIC_INSIGHT_SYSTEM_PROMPT,
     userPrompt: buildMetricInsightPrompt(input),

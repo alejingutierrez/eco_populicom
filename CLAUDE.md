@@ -46,7 +46,7 @@ vivo de `eco-weekly-report` correspondía a #89 y main ya iba en #93.
 **Bundling desde worktree**: el symlink `node_modules/@eco/*` resuelve al
 working tree del monorepo principal (sucio). Usa SIEMPRE
 `--alias:@eco/shared=<worktree>/packages/shared/src/index.ts` (ídem
-`@eco/shared/src/bedrock` y `@eco/database`) y rutas ABSOLUTAS del worktree
+`@eco/shared/src/llm` y `@eco/database`) y rutas ABSOLUTAS del worktree
 (`W=$PWD` se rompe cuando el harness resetea el cwd).
 
 ---

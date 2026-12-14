@@ -1,4 +1,4 @@
-import { invokeClaude, invokeClaudeStream, invokeClaudeWithTool, rejectsForcedToolChoice } from '@eco/shared/src/bedrock';
+import { invokeClaude, invokeClaudeStream, invokeClaudeWithTool, rejectsForcedToolChoice } from '@eco/shared/src/llm';
 import { RuntimeLLM } from '@eco/shared/src/advisor/llm';
 import { createBedrockComposerLlm } from '@eco/shared/src/composer/bedrock-llm';
 import { buildRuntimeBody, type AdvisorRequest } from '@eco/shared/src/advisor/llm';
@@ -144,7 +144,7 @@ describe('cuerpo del request: igual que las conexiones que reemplaza', () => {
     const fake = fakeClient(() => toolReply({ ok: true }));
     const log = jest.spyOn(console, 'log').mockImplementation(() => {});
     try {
-      await invokeClaudeWithTool({
+      await invokeClaudeWithTool({ task: 'prueba.tarea',
         client: fake.client, systemPrompt: 'Sistema.', userPrompt: 'Mensaje.', maxTokens: 900,
         primaryModel: model, fallbackModel: null, temperature: 0, tool,
       });
@@ -490,13 +490,7 @@ describe('envolturas de legado sobre la pieza', () => {
     expect(out).toEqual({ ok: true });
     expect(fake.sent.map((s) => s.modelId)).toEqual([OPUS46, SONNET46]);
     expect(logged.map((l) => [l.llm_usage.task, l.llm_usage.model, l.llm_usage.ok])).toEqual([['ai-tasks.prueba', OPUS46, false], ['ai-tasks.prueba', SONNET46, true]]);
-    expect(warn.mock.calls[0][0]).toMatch(/^\[bedrock\]/);
-  });
-
-  test('invokeClaudeWithTool sin tarea: se registra con el nombre de la herramienta', async () => {
-    const fake = fakeClient(() => toolReply({ ok: true }));
-    await invokeClaudeWithTool({ client: fake.client, systemPrompt: 'S', userPrompt: 'U', maxTokens: 100, tool: TOOL, fallbackModel: null });
-    expect(logged[0].llm_usage.task).toBe('legacy.tool.emit');
+    expect(warn.mock.calls[0][0]).toMatch(/^\[llm\]/);
   });
 
   test('invokeClaude: quita las vallas de código y salta el razonamiento de los 5.x', async () => {
@@ -504,7 +498,7 @@ describe('envolturas de legado sobre la pieza', () => {
       stop_reason: 'end_turn', usage: {},
       content: [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'text', text: '```json\n{"a":1}\n```' }],
     }));
-    const text = await invokeClaude({ client: fake.client, systemPrompt: 'S', userPrompt: 'U', maxTokens: 100, primaryModel: OPUS55, fallbackModel: null });
+    const text = await invokeClaude({ task: 'prueba.tarea', client: fake.client, systemPrompt: 'S', userPrompt: 'U', maxTokens: 100, primaryModel: OPUS55, fallbackModel: null });
     expect(text).toBe('{"a":1}');
     expect(fake.sent[0].body).not.toHaveProperty('temperature');
   });
@@ -534,7 +528,7 @@ describe('envolturas de legado sobre la pieza', () => {
       new Error('corte'),
     ]);
     const usage: unknown[] = [];
-    const run = async () => { for await (const _ of invokeClaudeStream({ client: fake.client, systemPrompt: 'S', maxTokens: 50, userPrompt: 'x', onUsage: (u) => usage.push(u) })) { /* consume */ } };
+    const run = async () => { for await (const _ of invokeClaudeStream({ task: 'prueba.tarea', client: fake.client, systemPrompt: 'S', maxTokens: 50, userPrompt: 'x', onUsage: (u) => usage.push(u) })) { /* consume */ } };
     await expect(run()).rejects.toThrow('corte');
     expect(usage).toEqual([{ inputTokens: 40, outputTokens: 0 }]);
   });

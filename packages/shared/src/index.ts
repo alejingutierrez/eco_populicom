@@ -43,7 +43,7 @@ export * from './scrape-image';
 export * from './media-mirror';
 export * from './article-text';
 // `./bedrock` se importa directamente desde lambdas via
-// `@eco/shared/src/bedrock`. NO se re-exporta aquí porque trae el SDK
+// `@eco/shared/src/llm`. NO se re-exporta aquí porque trae el SDK
 // `@aws-sdk/client-bedrock-runtime` al grafo de webpack de apps/web, que
 // no tiene esa dep — y rompe el build de Next.js incluso si nadie llama
 // invokeClaude desde el server route.

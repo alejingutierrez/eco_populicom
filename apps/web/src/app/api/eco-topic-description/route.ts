@@ -47,7 +47,7 @@ import {
   type TopicAggregateForDescription,
   type TopicMentionSample,
 } from '@eco/shared';
-import { invokeClaudeWithTool } from '@eco/shared/src/bedrock';
+import { invokeClaudeWithTool } from '@eco/shared/src/llm';
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { resolveAgencyId } from '@/lib/agency';
 import { log } from '@/lib/log';
@@ -265,6 +265,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     // y saltos de línea que rompían `JSON.parse` (el fallback por regex era
     // un parche). Con input_schema el parseo lo garantiza Bedrock.
     const parsed = await invokeClaudeWithTool<{ description?: string }>({
+      task: 'web.topic-description',
       client: getBedrock(),
       systemPrompt: TOPIC_DESCRIPTION_SYSTEM_PROMPT,
       userPrompt,

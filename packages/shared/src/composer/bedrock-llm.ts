@@ -9,7 +9,7 @@
  * y el modelo de cada rol se registra en la composición (un fallback silencioso
  * a otro modelo dejaría el registro mintiendo).
  */
-import { invokeClaudeWithTool } from '../bedrock';
+import { invokeClaudeWithTool } from '../llm/calls';
 import type { ComposerLlm } from './types';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

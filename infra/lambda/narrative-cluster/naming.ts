@@ -7,12 +7,12 @@
  *   - summary: 1-2 oraciones describiendo el eje conversacional
  *   - keywords: 4-8 términos clave que caracterizan la narrativa
  *
- * Usamos invokeClaudeWithTool() de @eco/shared/src/bedrock (líneas 60-115)
+ * Usamos invokeClaudeWithTool() de @eco/shared/src/llm (líneas 60-115)
  * que fuerza la respuesta vía input_schema y evita el problema de JSON crudo
  * con comillas o saltos sin escapar.
  */
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
-import { invokeClaudeWithTool } from '@eco/shared/src/bedrock';
+import { invokeClaudeWithTool } from '@eco/shared/src/llm';
 
 export interface NarrativeSample {
   title: string | null;
@@ -106,6 +106,7 @@ export async function nameNarrative(
   if (samples.length === 0) throw new Error('nameNarrative: empty samples');
 
   const result = await invokeClaudeWithTool<NarrativeNaming>({
+    task: 'narratives.naming',
     client,
     systemPrompt: NAMING_SYSTEM_PROMPT,
     userPrompt: buildUserPrompt(samples),

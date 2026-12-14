@@ -5,3 +5,4 @@ export * from './models';
 export * from './usage';
 export * from './cache';
 export * from './client';
+export * from './calls';

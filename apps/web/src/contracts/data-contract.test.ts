@@ -546,3 +546,39 @@ describe('tripwire — tokens de período del SPA vs mapa canónico', () => {
     for (const [, k] of quick![1].matchAll(/'([^']+)'/g)) expect(keys.has(k)).toBe(true);
   });
 });
+
+// AI-01 (cierre): una sola conexión con Claude. La conexión antigua
+// (`packages/shared/src/bedrock.ts`) ya no existe y nadie fuera de
+// `packages/shared/src/llm` habla con Bedrock para modelos Claude.
+describe('AI-01 — conexión única con Claude', () => {
+  const DIRS = ['apps/web/src', 'infra/lambda', 'packages/shared/src', 'packages/database/src'];
+  // Excepciones nombradas: embeddings (Titan, no Claude) y la acción manual de eco-migration.
+  const DIRECT_OK = new Set(['packages/shared/src/llm/client.ts', 'infra/lambda/lib/embeddings.ts', 'infra/lambda/migration/index.ts']);
+  const files: string[] = [];
+  const walk = (rel: string) => {
+    for (const e of fs.readdirSync(path.join(REPO, rel), { withFileTypes: true })) {
+      if (e.name === 'node_modules' || e.name === 'deployed-snapshot' || e.name.startsWith('.')) continue;
+      const p = `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(p);
+      else if (/\.(ts|tsx)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) files.push(p);
+    }
+  };
+  DIRS.forEach(walk);
+
+  test('la conexión antigua no existe ni se importa', () => {
+    expect(fs.existsSync(path.join(REPO, 'packages/shared/src/bedrock.ts'))).toBe(false);
+    const importers = files.filter((f) => /from ['"][^'"]*\/bedrock(\.ts)?['"]|import\(['"][^'"]*\/bedrock['"]\)/.test(read(f)));
+    expect(importers).toEqual([]);
+  });
+
+  test('solo la conexión única invoca modelos en Bedrock', () => {
+    const direct = files.filter((f) => /InvokeModel(WithResponseStream)?Command/.test(read(f)) && !DIRECT_OK.has(f));
+    expect(direct).toEqual([]);
+  });
+
+  test('ninguna llamada queda sin nombre de tarea', () => {
+    const legacy = files.filter((f) => /['"`]legacy\.(tool|stream|text)/.test(read(f)));
+    expect(legacy).toEqual([]);
+    expect(read('packages/shared/src/llm/calls.ts')).toContain('task: string;');
+  });
+});

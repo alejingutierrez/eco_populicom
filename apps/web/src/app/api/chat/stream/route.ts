@@ -28,7 +28,7 @@ import {
   buildChatUserTurn,
   type ChatViewContext,
 } from '@eco/shared';
-import { invokeClaudeStream } from '@eco/shared/src/bedrock';
+import { invokeClaudeStream } from '@eco/shared/src/llm';
 import { getBedrockClient } from '@/lib/bedrock-client';
 import { resolveAgencyId } from '@/lib/agency';
 import { getSessionFromRequest } from '@/lib/session';
