@@ -108,6 +108,7 @@ import {
   type ComposerMode,
 } from './composer-mode';
 import { recipientsFor } from './recipients';
+import { listSuppressedAddresses, syncDeliveryStatus } from './delivery-status';
 import { MAIL_UNIVERSE } from './composer-data';
 import {
   buildDailyComposerInput,
@@ -217,7 +218,7 @@ interface InvokePayload {
    * (la dispara el barrido 2 h antes del envío; también manual). Sin
    * `action`: el comportamiento de siempre.
    */
-  action?: 'compose';
+  action?: 'compose' | 'sync-delivery';
   /** Fuerza el modo del motor. SOLO con dryRun (un envío real usa report_configs). */
   composerMode?: ComposerMode;
   /** Instante «ahora» (ISO) para vistas previas. SOLO con dryRun. */
@@ -243,7 +244,7 @@ interface RunResult {
 export const handler = async (
   event: InvokePayload = {},
   context?: LambdaContextLike,
-): Promise<{ ok: boolean; runs?: RunResult[]; results?: RunResult[] } | RunResult | ComposeActionResult> => {
+): Promise<{ ok: boolean; runs?: RunResult[]; results?: RunResult[]; delivery?: { ok: boolean; ours: number; error?: string } } | RunResult | ComposeActionResult> => {
   const startedAt = Date.now();
   const clock: RunClock = {
     remainingMs: () => (typeof context?.getRemainingTimeInMillis === 'function'
@@ -266,6 +267,11 @@ export const handler = async (
     if (event.action === 'compose') {
       console.log(`[weekly-report] compose · agency=${event.agencySlug ?? '—'} · type=${event.reportType ?? 'daily'} · dryRun=${event.dryRun === true}`);
       return await runComposeAction(client, event, clock);
+    }
+
+    // Modo: revisar ya la lista de rebotes y quejas (COR-08), sin enviar nada.
+    if (event.action === 'sync-delivery') {
+      return { ok: true, delivery: await syncDelivery(client) };
     }
 
     // Modo: invocación dirigida (manual/send-test desde UI)
@@ -379,6 +385,10 @@ export const handler = async (
     // (un cambio de titular no espera a las 6 AM), así que se evalúan en cada
     // barrido y salen en el primer tick tras el alta.
     runs.push(...await dispatchPendingAppointments(client));
+
+    // COR-08: rebotes y quejas por destinatario. Va al final y nunca tumba el
+    // barrido: si falla, queda anotado en email_delivery_sync.
+    await syncDelivery(client);
 
     return { ok: true, runs };
   } finally {
@@ -1993,6 +2003,29 @@ async function generateAppointmentSummary(
 // ============================================================
 // Schema bootstrap (idempotent)
 // ============================================================
+
+/**
+ * Copia a `email_delivery_status` las direcciones nuestras que SES tiene en
+ * su lista de supresión (ver delivery-status.ts). No lanza.
+ */
+async function syncDelivery(client: any): Promise<{ ok: boolean; ours: number; error?: string }> {
+  try {
+    const res = await syncDeliveryStatus(client, () => listSuppressedAddresses({
+      region: process.env.AWS_REGION ?? 'us-east-1',
+      credentials: {
+        accessKeyId: process.env.AWS_ACCESS_KEY_ID ?? '',
+        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY ?? '',
+        sessionToken: process.env.AWS_SESSION_TOKEN,
+      },
+    }));
+    if (res.ok) console.log(`[weekly-report] delivery sync · ${res.ours} dirección(es) con rebote o queja`);
+    else console.warn(`[weekly-report] delivery sync failed: ${res.error}`);
+    return res;
+  } catch (err: any) {
+    console.warn('[weekly-report] delivery sync failed:', err?.message ?? err);
+    return { ok: false, ours: 0, error: String(err?.message ?? err) };
+  }
+}
 
 async function ensureReportsSchema(client: any): Promise<void> {
   await client.query(`

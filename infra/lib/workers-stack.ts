@@ -458,6 +458,12 @@ export class WorkersStack extends cdk.Stack {
       actions: ['ses:SendEmail', 'ses:SendRawEmail'],
       resources: ['*'],
     }));
+    // COR-08: el barrido lee la lista de supresión de SES (rebotes y quejas)
+    // para mostrar el estado de entrega por destinatario. Solo lectura.
+    this.weeklyReportFunction.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['ses:ListSuppressedDestinations'],
+      resources: ['*'],
+    }));
     this.weeklyReportFunction.addToRolePolicy(new iam.PolicyStatement({
       actions: ['secretsmanager:GetSecretValue', 'secretsmanager:DescribeSecret'],
       resources: [props.dbSecret.secretArn],
