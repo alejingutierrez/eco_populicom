@@ -9,6 +9,7 @@ import { orderQueryJobs } from './query-order';
 import type { QueryServedAt } from './query-order';
 import { RunBreaker, computeDeadlineMs, planRun, resolveRunMode } from './run-guard';
 import { buildRunMetricsLine, maxMinutesSinceServed } from './run-metrics';
+import { SWEEP_EXCLUDED_PAGE_TYPES, SWEEP_PAGE_SIZE, keepUnknown, rotateByDay, sweepWindow } from './sweep';
 
 const s3 = new S3Client({});
 const sqs = new SQSClient({});
@@ -89,6 +90,9 @@ interface IngestEvent {
   // ending at "now". Equivalent to setting backfillStartDate = now - hours.
   // Ignored if backfillStartDate is also set.
   refreshLastHours?: number;
+  // Repaso largo (cron LateArrivalSweep): vuelve a pedir los últimos N días,
+  // sin X, y encola solo lo que ECO no tiene. No toca el cursor. Ver ./sweep.
+  sweepLastDays?: number;
 }
 
 // Solo lo que usamos del Context de Lambda (opcional: en local no hay).
@@ -135,6 +139,12 @@ export const handler = async (
     evt.backfillStartDate = new Date(now.getTime() - evt.refreshLastHours * 3600 * 1000).toISOString();
     evt.backfillEndDate = evt.backfillEndDate ?? now.toISOString();
   }
+  const isSweep = plan.mode === 'sweep';
+  if (isSweep) {
+    const window = sweepWindow(now.getTime(), evt.sweepLastDays!);
+    evt.backfillStartDate = window.startDate;
+    evt.backfillEndDate = window.endDate;
+  }
   const isBackfill = Boolean(evt.backfillStartDate);
   const endDate = isBackfill ? (evt.backfillEndDate ?? now.toISOString()) : now.toISOString();
   const datePrefix = now.toISOString().split('T')[0];
@@ -178,7 +188,11 @@ export const handler = async (
         jobs.push({ agency, queryId });
       }
     }
-    if (plan.mode !== 'backfill') {
+    if (isSweep) {
+      // Sin cursores de por medio: se rota por día para que el tope de requests
+      // no deje siempre fuera a las mismas queries.
+      jobs = rotateByDay(jobs, now.getTime());
+    } else if (plan.mode !== 'backfill') {
       const ordered = await orderByStaleness(client, jobs, now.getTime());
       jobs = ordered.jobs;
       staleMinutes = ordered.staleMinutes;
@@ -222,6 +236,7 @@ export const handler = async (
       // con fecha). Los shells de X vienen con date null, ver ./cursor.
       let cursorMs: number | null = null;
       let sendFailures = 0; // entries que SQS rechazó tras reintentos
+      let recovered = 0; // repaso largo: menciones que ECO no tenía
 
       // Un query que falla (5xx de Brandwatch, query borrado, cuota) no debe
       // tumbar la corrida: sin esto, los queries que vienen después en el
@@ -249,16 +264,32 @@ export const handler = async (
 
         const endMs = Date.parse(endDate);
 
-        for await (const mentions of bw.fetchMentionPages({
+        for await (const fetched of bw.fetchMentionPages({
           queryId,
           startDate,
           endDate,
-          pageSize: PAGE_SIZE,
+          pageSize: isSweep ? SWEEP_PAGE_SIZE : PAGE_SIZE,
           orderBy: 'date',
           orderDirection: 'asc',
+          ...(isSweep ? { excludePageTypes: SWEEP_EXCLUDED_PAGE_TYPES } : {}),
         })) {
+          // Repaso largo: casi todo lo que vuelve ya está en ECO. Solo se guarda
+          // y encola lo que falta (el processor también deduplica, pero así no
+          // pasan miles de mensajes diarios por la cola para nada).
+          const mentions = isSweep
+            ? keepUnknown(fetched, await loadKnownResourceIds(client, agency.slug, fetched))
+            : fetched;
+          if (isSweep) {
+            recovered += mentions.length;
+            totalMentions += fetched.length - mentions.length;
+            if (mentions.length === 0) {
+              pageIndex++;
+              continue;
+            }
+          }
+
           // Store raw JSON in S3 under agency-scoped path
-          const s3Key = `brandwatch/${agency.slug}/${queryId}/${datePrefix}/page-${pageIndex}.json`;
+          const s3Key = `brandwatch/${agency.slug}/${queryId}/${datePrefix}/${isSweep ? 'sweep-' : ''}page-${pageIndex}.json`;
           await s3.send(
             new PutObjectCommand({
               Bucket: RAW_BUCKET,
@@ -328,7 +359,9 @@ export const handler = async (
           console.error(`[${agency.slug}] Query ${queryId}: cursor NO avanzado por ${sendFailures} fallos de encolado`);
         }
 
-        const summary = `[${agency.slug}] Query ${queryId}: ${totalMentions} mentions in ${pageIndex} pages${isBackfill ? ' (backfill)' : ''}`;
+        const summary = isSweep
+          ? `[${agency.slug}] Query ${queryId}: REPASO ${totalMentions} revisadas en ${pageIndex} páginas, ${recovered} recuperadas`
+          : `[${agency.slug}] Query ${queryId}: ${totalMentions} mentions in ${pageIndex} pages${isBackfill ? ' (backfill)' : ''}`;
         console.log(summary);
         agencySummaries.push(summary);
         queriesOk++;
@@ -431,6 +464,26 @@ async function getBrandwatchToken(): Promise<string> {
   }
   cachedBrandwatchToken = token;
   return token;
+}
+
+/**
+ * De las menciones de una página, cuáles ya tiene ECO para esa agencia. La
+ * unicidad es por (agency_id, bw_resource_id): la misma publicación puede
+ * estar en otra agencia y aun así faltar en esta.
+ */
+async function loadKnownResourceIds(
+  client: any,
+  agencySlug: string,
+  mentions: BrandwatchMention[],
+): Promise<Set<string>> {
+  const ids = mentions.map((m) => m.resourceId).filter(Boolean);
+  if (ids.length === 0) return new Set();
+  const result = await client.query(
+    `SELECT m.bw_resource_id FROM mentions m JOIN agencies a ON a.id = m.agency_id
+     WHERE a.slug = $1 AND m.bw_resource_id = ANY($2::text[])`,
+    [agencySlug, ids],
+  );
+  return new Set((result.rows as Array<{ bw_resource_id: string }>).map((r) => r.bw_resource_id));
 }
 
 async function readCursor(client: any, queryId: number): Promise<CursorRow | null> {

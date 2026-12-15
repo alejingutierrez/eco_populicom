@@ -10,7 +10,7 @@
 import { BOUNDED_RETRY, LONG_RETRY } from '../../../packages/brandwatch/src/resilience';
 import type { RetryPolicy } from '../../../packages/brandwatch/src/resilience';
 
-export type RunMode = 'incremental' | 'refresh' | 'backfill';
+export type RunMode = 'incremental' | 'refresh' | 'sweep' | 'backfill';
 
 // Un `refreshLastHours` mayor que esto es en realidad un backfill pedido a mano
 // (ventana larga): merece reintentos largos y no el tope de requests del
@@ -20,16 +20,19 @@ export const REFRESH_MAX_HOURS = 72;
 export interface RunModeInput {
   backfillStartDate?: string;
   refreshLastHours?: number;
+  sweepLastDays?: number;
 }
 
 /**
  * incremental = cron de 5 min (avanza el cursor); refresh = cron diario de
  * 07:00Z (`refreshLastHours`, no toca el cursor); backfill = ventana explícita
- * pedida a mano. Una ventana explícita gana sobre `refreshLastHours`, igual que
- * en el handler.
+ * pedida a mano; sweep = repaso largo diario (`sweepLastDays`, ver ./sweep).
+ * Una ventana explícita gana sobre todo lo demás, y `sweepLastDays` sobre
+ * `refreshLastHours`, igual que en el handler.
  */
 export function resolveRunMode(evt: RunModeInput): RunMode {
   if (evt.backfillStartDate) return 'backfill';
+  if (typeof evt.sweepLastDays === 'number' && evt.sweepLastDays > 0) return 'sweep';
   const hours = evt.refreshLastHours;
   if (typeof hours === 'number' && hours > 0) {
     return hours <= REFRESH_MAX_HOURS ? 'refresh' : 'backfill';
@@ -88,6 +91,18 @@ const PLANS: Record<RunMode, Omit<RunPlan, 'mode'>> = {
     budgetMs: 12 * MINUTE,
     minRequestIntervalMs: 30_000,
     maxRequests: 12,
+    quotaCeiling: QUOTA_CEILING,
+  },
+  // Repaso largo (DAT-07): una ventana de semanas sin X, en páginas grandes.
+  // Mismo pacing que el refresh (20 req/10 min como máximo) y un tope algo más
+  // alto: ~9 requests medidos el 15-dic (Gobernadora 2, DF 3, DDEC 4). Como el
+  // refresh, repite cada día: abandonarlo a medias no pierde nada, y el orden
+  // de las queries rota para que el corte no caiga siempre sobre las mismas.
+  sweep: {
+    retry: BOUNDED_RETRY,
+    budgetMs: 12 * MINUTE,
+    minRequestIntervalMs: 30_000,
+    maxRequests: 16,
     quotaCeiling: QUOTA_CEILING,
   },
   backfill: { retry: LONG_RETRY, budgetMs: 14 * MINUTE, minRequestIntervalMs: 0 },
