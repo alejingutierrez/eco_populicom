@@ -5435,6 +5435,9 @@ function SettingsScreen() {
   const allSections = [
     { k: 'usuarios', l: 'Usuarios y roles', icon: 'Users', cap: 'manage_users', render: () => <UsersAdmin /> },
     { k: 'plantillas', l: 'Plantillas de correo', icon: 'Mail', cap: 'manage_templates', render: () => <TemplatesAdmin /> },
+    // COR-08: alta de nombramientos (dispara el correo «Nombramiento»). Solo
+    // administración: /api/reports/appointments exige la misma capacidad.
+    { k: 'nombramientos', l: 'Nombramientos', icon: 'Flag', cap: 'manage_users', render: () => <AppointmentsAdmin /> },
     { k: 'importar', l: 'Importar menciones', icon: 'Upload', cap: 'import_mentions', render: () => <ImportsAdmin /> },
     // WP-9b: panel de calidad (spec 11.7). Solo administración, igual que Usuarios.
     { k: 'calidad', l: 'Calidad de datos', icon: 'Activity', cap: 'manage_users', render: () => <QualityAdmin /> },
@@ -5472,6 +5475,27 @@ function SettingsScreen() {
         })}
       </div>
       <div style={{ minWidth: 0 }}>{current ? current.render() : null}</div>
+    </div>
+  );
+}
+
+// --- Nombramientos (Configuración → Nombramientos) — COR-08 ---
+// El formulario vive en /settings/appointments (misma pila que /settings/reports)
+// y aquí se embebe, igual que la pestaña de reportes de Alertas.
+function AppointmentsAdmin() {
+  return (
+    <div className="card" style={{ overflow: 'hidden' }}>
+      <div className="card-hd">
+        <div>
+          <div className="card-hd-title">Nombramientos</div>
+          <div className="card-hd-sub">Registra un nombramiento confirmado y el sistema envía, una sola vez, el correo con cómo se está recibiendo.</div>
+        </div>
+      </div>
+      <iframe
+        src="/settings/appointments?embed=1"
+        title="Nombramientos"
+        style={{ width: '100%', height: 1250, border: 'none', background: 'transparent', display: 'block' }}
+      />
     </div>
   );
 }

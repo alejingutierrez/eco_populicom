@@ -77,6 +77,15 @@ interface HistoryEntry {
   stats: { negative: number; neutral: number; positive: number; total: number } | null;
 }
 
+/** COR-08: direcciones de la agencia a las que el correo ya no les llega. */
+interface DeliveryProblem { email: string; reason: 'bounce' | 'complaint'; lastUpdateAt: string | null; }
+interface DeliveryState {
+  /** false = todavía no se ha revisado nunca: no se puede decir «sin rebotes». */
+  checked: boolean;
+  lastSync: { at: string; ok: boolean; error: string | null } | null;
+  problems: DeliveryProblem[];
+}
+
 const HOUR_OPTIONS = Array.from({ length: 24 }, (_, h) => ({
   value: h,
   label: `${String(h).padStart(2, '0')}:00`,
@@ -121,6 +130,7 @@ export default function ReportsSettingsPage() {
   const [selectedAgencySlug, setSelectedAgencySlug] = useState<string>('ddecpr');
   const [config, setConfig] = useState<ReportConfig | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [delivery, setDelivery] = useState<DeliveryState | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [sendingTest, setSendingTest] = useState(false);
@@ -154,6 +164,12 @@ export default function ReportsSettingsPage() {
       if (!cfgRes.ok) throw new Error(cfgData.error ?? 'error loading config');
       setConfig(cfgData.config ?? null);
       setHistory(histData.history ?? []);
+      // El estado de entrega es aparte: si falla, la configuración se edita igual.
+      setDelivery(null);
+      fetch(`/api/reports/delivery?agencySlug=${encodeURIComponent(agencySlug)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => setDelivery(d && Array.isArray(d.problems) ? d : null))
+        .catch(() => setDelivery(null));
     } catch (err: any) {
       message.error(`No se pudo cargar la configuración: ${err?.message ?? err}`);
     } finally {
@@ -277,12 +293,73 @@ export default function ReportsSettingsPage() {
             sendingTest={sendingTest}
           />
 
+          <Card title="Estado de entrega" size="small">
+            <DeliveryPanel state={delivery} />
+          </Card>
+
           <Card title="Histórico de envíos (últimos 14)" size="small">
             <HistoryTable rows={history} />
           </Card>
         </Space>
       </Content>
     </Layout>
+  );
+}
+
+// =========================================================
+// Estado de entrega (COR-08)
+// =========================================================
+const fmtDeliveryDate = (iso: string | null): string => {
+  if (!iso) return 'fecha desconocida';
+  return new Date(iso).toLocaleString('es-PR', { timeZone: 'America/Puerto_Rico', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+};
+
+function DeliveryPanel({ state }: { state: DeliveryState | null }) {
+  if (!state) return <Text type="secondary">No se pudo consultar el estado de entrega.</Text>;
+  if (!state.checked) {
+    return <Text type="secondary">Todavía no hay una revisión de rebotes. Se hace sola cada hora.</Text>;
+  }
+  const sync = state.lastSync;
+  const footer = sync ? (
+    <Text type="secondary" style={{ fontSize: 12 }}>
+      {sync.ok ? `Revisado el ${fmtDeliveryDate(sync.at)}.` : `La última revisión (${fmtDeliveryDate(sync.at)}) falló; se muestra lo último que se supo.`}
+    </Text>
+  ) : null;
+  if (!state.problems.length) {
+    return (
+      <Space direction="vertical" size={4}>
+        <Text><CheckCircleOutlined style={{ color: 'var(--positive, #1F8A4C)' }} /> Ninguna dirección de esta agencia ha rebotado ni ha marcado un correo como spam.</Text>
+        {footer}
+      </Space>
+    );
+  }
+  return (
+    <Space direction="vertical" size={12} style={{ width: '100%' }}>
+      <Alert
+        type="warning"
+        showIcon
+        message={state.problems.length === 1 ? 'Hay 1 dirección que ya no recibe los correos' : `Hay ${state.problems.length} direcciones que ya no reciben los correos`}
+        description="El servicio de correo dejó de entregarles después de un rebote definitivo o una queja. Revisa que la dirección esté bien escrita o quítala de la lista."
+      />
+      <Table<DeliveryProblem>
+        size="small"
+        rowKey="email"
+        pagination={false}
+        dataSource={state.problems}
+        columns={[
+          { title: 'Dirección', dataIndex: 'email' },
+          {
+            title: 'Qué pasó',
+            dataIndex: 'reason',
+            render: (r: DeliveryProblem['reason']) => r === 'complaint'
+              ? <Tag color="red">marcó spam</Tag>
+              : <Tag color="orange">rebotó</Tag>,
+          },
+          { title: 'Desde', dataIndex: 'lastUpdateAt', render: (v: string | null) => fmtDeliveryDate(v) },
+        ]}
+      />
+      {footer}
+    </Space>
   );
 }
 
