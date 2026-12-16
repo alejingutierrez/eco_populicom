@@ -80,6 +80,9 @@ interface FetchEvent {
   mode?: 'pending' | 'retry' | 'stats' | 'revalidate' | 'retitle';
   /** Solo 'retitle': ventana hacia atrás en días (por defecto 30). */
   sinceDays?: number;
+  /** Solo 'retitle': URLs a saltar. Una invocación revisa ~580 URLs de un
+   * mismo dominio en 15 min (una cada 1.5 s); el historial se recorre por páginas. */
+  offset?: number;
   limit?: number;
   concurrency?: number;
   gapMs?: number;
@@ -294,7 +297,8 @@ async function revalidate(client: Pool, ev: FetchEvent) {
 async function retitle(client: Pool, ev: FetchEvent, deadline: number) {
   const limit = Math.max(1, Math.min(2000, Number(ev.limit ?? 300)));
   const sinceDays = Math.max(1, Math.min(3650, Math.trunc(Number(ev.sinceDays ?? 30))));
-  const params: unknown[] = [limit, sinceDays];
+  const offset = Math.max(0, Math.trunc(Number(ev.offset ?? 0)));
+  const params: unknown[] = [limit, sinceDays, offset];
   if (ev.domain) params.push(ev.domain);
   const sel = await client.query(
     `SELECT url, domain, (array_agg(id::text))[1:20] AS ids,
@@ -304,10 +308,10 @@ async function retitle(client: Pool, ev: FetchEvent, deadline: number) {
       WHERE page_type = 'news' AND url IS NOT NULL AND url <> ''
         AND title IS NOT NULL AND bw_title IS NULL
         AND published_at > now() - $2::int * INTERVAL '1 day'
-        ${ev.domain ? 'AND domain = $3' : ''}
+        ${ev.domain ? 'AND domain = $4' : ''}
       GROUP BY url, domain
-      ORDER BY max(published_at) DESC
-      LIMIT $1`,
+      ORDER BY max(published_at) DESC, url
+      LIMIT $1 OFFSET $3`,
     params,
   );
   const rows = sel.rows as Array<{ url: string; domain: string | null; ids: string[]; title: string; snippet: string | null }>;
@@ -339,7 +343,7 @@ async function retitle(client: Pool, ev: FetchEvent, deadline: number) {
   });
 
   const resultado = {
-    mode: 'retitle', dryRun: !!ev.dryRun, domain: ev.domain ?? null, sinceDays,
+    mode: 'retitle', dryRun: !!ev.dryRun, domain: ev.domain ?? null, sinceDays, offset,
     urls: rows.length, revisadas, sinPagina, corregidas: cambios.length,
     cortadoPorTiempo: cortado, cambios,
   };
