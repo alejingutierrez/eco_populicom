@@ -5,7 +5,7 @@ import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { createHash } from 'crypto';
 import type { Context, SQSEvent, SQSRecord } from 'aws-lambda';
 import type { BrandwatchMention, NlpAnalysis } from '@eco/shared';
-import { TOPIC_SLUGS_BY_AGENCY, TOPICS_BY_AGENCY, AGENCY_NLP_CONTEXT, TOPIC_ROUTING_RULES, MUNICIPALITY_SLUGS, extractMunicipalitiesFromText, scrapeImageForMention, fetchArticleText, isExpiringImageUrl, mirrorImage, mentionPlatformKey, type ArticleTextResult } from '@eco/shared';
+import { TOPIC_SLUGS_BY_AGENCY, TOPICS_BY_AGENCY, AGENCY_NLP_CONTEXT, TOPIC_ROUTING_RULES, MUNICIPALITY_SLUGS, extractMunicipalitiesFromText, scrapeImageForMention, fetchArticleText, titleFromPageIfWrong, isExpiringImageUrl, mirrorImage, mentionPlatformKey, type ArticleTextResult } from '@eco/shared';
 import { createLlm } from '@eco/shared/src/llm';
 import { buildEmbeddingInput, embedText, toPgvectorLiteral } from '../lib/embeddings';
 import { EXISTING_MENTIONS_SQL, MENTION_CONFLICT_TARGET, mentionKey, selectNewRecords, type BatchEntry } from '../lib/mention-keys';
@@ -167,7 +167,7 @@ async function loadAgencyMap(dbUrl: string): Promise<Map<number, AgencyInfo>> {
   } finally { await client.end(); }
 }
 
-type ReprocessEvent = { action: 'reprocess-nlp-errors' | 'reprocess-unclassified'; limit?: number };
+type ReprocessEvent = { action: 'reprocess-nlp-errors' | 'reprocess-unclassified' | 'reprocess-retitled'; limit?: number };
 /** Backfill de copias propias: menciones recientes cuya imagen aún no venció. */
 type MirrorMediaEvent = { action: 'mirror-media'; sinceHours?: number; limit?: number };
 /**
@@ -207,7 +207,7 @@ function isReclassifyEvent(e: ProcessorEvent): e is ReclassifyEvent {
 
 function isReprocessEvent(e: ProcessorEvent): e is ReprocessEvent {
   return typeof (e as ReprocessEvent).action === 'string'
-    && ['reprocess-nlp-errors', 'reprocess-unclassified'].includes((e as ReprocessEvent).action);
+    && ['reprocess-nlp-errors', 'reprocess-unclassified', 'reprocess-retitled'].includes((e as ReprocessEvent).action);
 }
 
 export const handler = async (event: ProcessorEvent, context?: Pick<Context, 'getRemainingTimeInMillis'>): Promise<unknown> => {
@@ -450,6 +450,22 @@ async function processRecord(record: SQSRecord, pgClient: any): Promise<void> {
   }
   const fullText = article?.ok ? article.text : null;
 
+  // Brandwatch a veces entrega el titular de OTRA nota (eyboricua.com: el del
+  // enlace «Nota previa»). Se corrige AQUÍ, antes del NLP y del INSERT, para
+  // que la clasificación, el embedding y la fila usen el titular real. El
+  // original queda en `bw_title`.
+  let bwTitle: string | null = null;
+  if (article?.ok) {
+    const real = titleFromPageIfWrong({
+      storedTitle: mention.title, pageTitle: article.title, body: article.text, snippet: mention.snippet,
+    });
+    if (real) {
+      bwTitle = mention.title ?? null;
+      console.log(`[${agency.slug}] título corregido desde la página para ${resourceId}: «${bwTitle}» → «${real}»`);
+      mention.title = real;
+    }
+  }
+
   // Interpretación v1 (banderas apagadas por defecto: modo 'legacy', sin
   // enriquecimiento → la clasificación y las escrituras son las de siempre).
   // El tipo de mención es puro (sin red); el padre es una consulta acotada por
@@ -610,6 +626,16 @@ async function processRecord(record: SQSRecord, pgClient: any): Promise<void> {
       // arranque de eco-article-fetch, que es quien las crea), la mención se
       // guarda igual y el barrido la recogerá después.
       console.warn(`[${agency.slug}] full_text UPDATE falló para ${mentionId}: ${(err as Error).message}`);
+    }
+  }
+
+  // Aparte del UPDATE anterior: si `bw_title` aún no existe (la crea
+  // eco-article-fetch al arrancar) solo se pierde el rastro del original.
+  if (bwTitle !== null) {
+    try {
+      await pgClient.query('UPDATE mentions SET bw_title = $2 WHERE id = $1', [mentionId, bwTitle]);
+    } catch (err) {
+      console.warn(`[${agency.slug}] bw_title UPDATE falló para ${mentionId}: ${(err as Error).message}`);
     }
   }
 
@@ -965,7 +991,7 @@ async function writeShadow(pgClient: any, agencySlug: string, mentionId: string,
 
 async function reprocessNlpErrors(
   pgClient: any,
-  action: 'reprocess-nlp-errors' | 'reprocess-unclassified' = 'reprocess-nlp-errors',
+  action: 'reprocess-nlp-errors' | 'reprocess-unclassified' | 'reprocess-retitled' = 'reprocess-nlp-errors',
   limit?: number,
 ): Promise<{ reprocessed: number; failed: number; remaining: number; details: any[] }> {
   // 'reprocess-unclassified': menciones procesadas sin fila en mention_topics.
@@ -989,6 +1015,15 @@ async function reprocessNlpErrors(
        -- costaban ~$31 por semana.
        AND m.processed_at <= m.ingested_at + INTERVAL '1 hour'
        AND NOT EXISTS (SELECT 1 FROM mention_topics mt WHERE mt.mention_id = m.id)`
+    : action === 'reprocess-retitled'
+    // Notas a las que eco-article-fetch les corrigió el título (Brandwatch
+    // había entregado el de otra nota): su NLP se calculó con el título
+    // equivocado. Solo las recientes -las que siguen en reportes vivos- y una
+    // sola vez (el reproceso mueve processed_at). Aquí SÍ se pasa el cuerpo
+    // completo: la clasificación original lo tuvo y sin él quedaría peor.
+    ? `m.bw_title IS NOT NULL
+       AND m.published_at > NOW() - INTERVAL '30 days'
+       AND m.processed_at <= m.ingested_at + INTERVAL '1 hour'`
     : `m.nlp_summary = 'Error en análisis NLP'`;
   const orderBy = action === 'reprocess-unclassified'
     ? `CASE m.nlp_pertinence WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END, m.published_at DESC`
@@ -999,6 +1034,7 @@ async function reprocessNlpErrors(
            m.title, m.snippet, m.url, m.domain, m.content_source, m.content_source_name,
            m.author, m.published_at, m.bw_sentiment, m.language,
            m.page_type, m.pub_type,
+           ${action === 'reprocess-retitled' ? `left(m.full_text, ${NLP_TEXT_LIMIT + 1})` : 'NULL::text'} AS full_text,
            m.agency_id, a.slug AS agency_slug, a.name AS agency_name
       FROM mentions m JOIN agencies a ON a.id = m.agency_id
      WHERE ${where}
@@ -1045,7 +1081,7 @@ async function reprocessNlpErrors(
     const plan = reprocessPlanFor(versions.get(row.id) ?? null, writeModeOf(agency.slug), MENTION_ENRICHMENT_ENABLED);
 
     try {
-      const outcome = await classifyMention(mention, agency, null, { rubric: plan.rubric, kind });
+      const outcome = await classifyMention(mention, agency, row.full_text ?? null, { rubric: plan.rubric, kind });
       const nlp = outcome.nlp;
       if (nlp.summary === 'Error en análisis NLP') {
         throw new Error('Bedrock still returns error (tool-use fallback)');

@@ -576,6 +576,81 @@ export function bodyMatchesMention(
   return { matches: overlap >= MATCH_THRESHOLD, overlap, judged: true };
 }
 
+/** Solape mínimo snippet↔cuerpo para dar por hecho que la página ES la mención. */
+const TITLE_FIX_SNIPPET_MIN = 0.5;
+/** Solape mínimo titular-de-página↔cuerpo para confiar en ese titular. */
+const TITLE_FIX_PAGE_MIN = 0.5;
+/** Por debajo de este solape entre los dos titulares se consideran notas distintas. */
+const TITLE_FIX_SAME_MAX = 0.34;
+
+/**
+ * Limpia el titular leído de la página: quita el sufijo del sitio
+ * ("… – Ey Boricua", "… | Metro Puerto Rico") sin tocar el titular.
+ */
+export function cleanPageTitle(raw: string | null | undefined): string | null {
+  let t = decodeEntities(String(raw ?? '')).replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  // Hasta 5 colas: NotiCel encadena cuatro («… - NotiCel - La verdad como es -
+  // Noticias de Puerto Rico - NOTICEL»).
+  for (let i = 0; i < 5; i += 1) {
+    const m = t.match(/^(.*\S)\s+(?:[|–—]|-)\s+(\S.*)$/);
+    if (!m) break;
+    const [, resto, cola] = m;
+    // Solo se corta una cola corta (nombre o lema del sitio) y solo si lo que
+    // queda sigue siendo un titular.
+    if (cola.split(/\s+/).length > 6 || contentTokens(resto).length < 4) break;
+    t = resto;
+  }
+  return t.slice(0, 300) || null;
+}
+
+/**
+ * ¿El título que entregó Brandwatch es el de OTRA nota? Si lo es, devuelve el
+ * titular real de la página; si no, `null` (no se toca nada).
+ *
+ * POR QUÉ: Brandwatch a veces rastrea mal el titular. En eyboricua.com (tema
+ * JNews) el 15% de las notas llegaban con el titular del enlace «Nota previa»
+ * del pie de la página: una nota sobre el auspicio al concierto de Shakira
+ * entró titulada «A qué hora empieza el San Juan Bowl y cómo llegar al
+ * Bithorn» (dic-2026). El snippet y el cuerpo sí eran los correctos.
+ *
+ * Solo corrige con las TRES señales a la vez, para no cambiar un título bueno:
+ *   1. el snippet pertenece al cuerpo extraído → la página es la mención;
+ *   2. el titular de la página pertenece a ese cuerpo → no es un muro
+ *      anti-bot ni un título genérico del sitio ("MSN");
+ *   3. los dos titulares casi no comparten palabras → son notas distintas. Un
+ *      titular reeditado por el medio comparte la mayoría y se deja como vino.
+ */
+export function titleFromPageIfWrong(input: {
+  storedTitle: string | null | undefined;
+  pageTitle: string | null | undefined;
+  body: string | null | undefined;
+  snippet: string | null | undefined;
+}): string | null {
+  const body = input.body ?? '';
+  if (body.length < MIN_BODY_TO_JUDGE) return null;
+  const page = cleanPageTitle(input.pageTitle);
+  if (!page) return null;
+  const pageTok = contentTokens(page);
+  if (pageTok.length < 4) return null;
+
+  const cuerpo = new Set(contentTokens(body));
+  const enCuerpo = (tokens: string[]) => tokens.reduce((n, w) => n + (cuerpo.has(w) ? 1 : 0), 0) / tokens.length;
+
+  const snipTok = contentTokens(limpiarReferencia(input.snippet ?? ''));
+  if (snipTok.length < MIN_TOKENS_TO_JUDGE || enCuerpo(snipTok) < TITLE_FIX_SNIPPET_MIN) return null;
+  if (enCuerpo(pageTok) < TITLE_FIX_PAGE_MIN) return null;
+
+  const storedTok = contentTokens(input.storedTitle ?? '');
+  // Un título de menos de 4 palabras de contenido no da señal para compararlo.
+  if (storedTok.length < 4) return null;
+  const a = new Set(storedTok);
+  const b = new Set(pageTok);
+  const comunes = [...a].filter((w) => b.has(w)).length;
+  const solape = Math.max(comunes / a.size, comunes / b.size);
+  return solape < TITLE_FIX_SAME_MAX ? page : null;
+}
+
 /**
  * Quita del snippet el cromo que algunos medios le meten y que nunca está en
  * el cuerpo, para no castigar al artículo por algo que no es suyo.

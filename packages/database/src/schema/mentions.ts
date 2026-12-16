@@ -34,6 +34,9 @@ export const mentions = pgTable(
 
     // Content
     title: text('title'),
+    // Título original de Brandwatch cuando se reemplazó por el titular real de
+    // la página (BW entregó el de otra nota). NULL = el título es el de BW.
+    bwTitle: text('bw_title'),
     snippet: text('snippet'),
     url: text('url'),
     originalUrl: text('original_url'),

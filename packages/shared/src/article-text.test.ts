@@ -26,7 +26,7 @@ import assert from 'node:assert/strict';
 import {
   extractArticleText, extractContainer, extractJsonLd, extractParagraphs,
   decodeEntities, isBotChallengeUrl, isRetryableStatus, createDomainLimiter,
-  fetchArticleText, bodyMatchesMention,
+  fetchArticleText, bodyMatchesMention, titleFromPageIfWrong, cleanPageTitle,
 } from './article-text';
 
 /**
@@ -283,6 +283,56 @@ test('Q3: cae al titular cuando no hay snippet', () => {
   const r = bodyMatchesMention(cuerpo, { snippet: null, title: malo });
   assert.ok(r.judged, 'un titular real tiene suficientes palabras para juzgar');
   assert.ok(!r.matches, `debió rechazar, solape ${r.overlap}`);
+});
+
+// ── título de OTRA nota (Brandwatch rastrea mal el titular)
+const cuerpoShakira = 'Representantes del teatro y las artes circenses en Puerto Rico cuestionaron el auspicio de $2 millones anunciado para el concierto de Shakira. Los artistas afirman que les cuesta conseguir dinero para montar obras.'
+  + ' El concierto está pautado para el 5 de febrero de 2027 en el Estadio Hiram Bithorn, en San Juan. La gobernadora Jenniffer González Colón anunció que la Compañía de Turismo de Puerto Rico aportará fondos.'
+  + relleno('Los gestores culturales contrastaron la inversión con la falta de apoyo a la creación local.');
+const snippetShakira = '...El concierto está pautado para el 5 de febrero de 2027 en el Estadio Hiram Bithorn, en San Juan. La gobernadora Jenniffer González Colón anunció que la Compañía de Turismo';
+
+test('título: corrige el titular de «Nota previa» que entregó Brandwatch (caso real eyboricua.com)', () => {
+  const r = titleFromPageIfWrong({
+    storedTitle: 'A qué hora empieza el San Juan Bowl y cómo llegar al Bithorn',
+    pageTitle: 'Artistas cuestionan los $2 millones para el concierto de Shakira &#8211; Ey Boricua',
+    body: cuerpoShakira, snippet: snippetShakira,
+  });
+  assert.equal(r, 'Artistas cuestionan los $2 millones para el concierto de Shakira');
+});
+
+test('título: un titular reeditado por el medio NO se toca', () => {
+  const r = titleFromPageIfWrong({
+    storedTitle: 'Artistas del teatro cuestionan millones del gobierno para concierto de Shakira',
+    pageTitle: 'Artistas cuestionan los $2 millones para el concierto de Shakira',
+    body: cuerpoShakira, snippet: snippetShakira,
+  });
+  assert.equal(r, null);
+});
+
+test('título: no confía en el titular de un muro anti-bot o genérico del sitio', () => {
+  for (const pageTitle of ['MSN', 'Making sure you&#39;re not a bot!', 'PressReader.com - Digital Newspaper & Magazine Subscriptions']) {
+    assert.equal(titleFromPageIfWrong({
+      storedTitle: 'A qué hora empieza el San Juan Bowl y cómo llegar al Bithorn',
+      pageTitle, body: cuerpoShakira, snippet: snippetShakira,
+    }), null, pageTitle);
+  }
+});
+
+test('título: si el snippet no pertenece al cuerpo, la página no es la mención y no se corrige', () => {
+  assert.equal(titleFromPageIfWrong({
+    storedTitle: 'A qué hora empieza el San Juan Bowl y cómo llegar al Bithorn',
+    pageTitle: 'Artistas cuestionan los $2 millones para el concierto de Shakira',
+    body: cuerpoShakira,
+    snippet: '...la operadora española Telefónica notificó este jueves al supervisor bursátil su nuevo plan estratégico',
+  }), null);
+});
+
+test('cleanPageTitle quita el sufijo del sitio y respeta el titular', () => {
+  assert.equal(cleanPageTitle('Casi 30,000 empleados se quedarán sin bono de Navidad - NotiCel - La verdad como es - Noticias de Puerto Rico - NOTICEL'),
+    'Casi 30,000 empleados se quedarán sin bono de Navidad');
+  assert.equal(cleanPageTitle('Puerto Rico vence 99-76 a Panamá y sigue en carrera por el Mundial'),
+    'Puerto Rico vence 99-76 a Panamá y sigue en carrera por el Mundial');
+  assert.equal(cleanPageTitle('   '), null);
 });
 
 // ── garantía de terminación
