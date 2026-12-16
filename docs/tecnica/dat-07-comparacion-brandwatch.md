@@ -44,12 +44,13 @@ llegan también por la búsqueda del canal propio) y solo 34 como
 - La publicación de Instagram que falta se añadió 213 horas después.
 - Ninguna mención que falte fue añadida dentro de las primeras 8 horas.
 
-La ingesta pide a Brandwatch las menciones desde la fecha de la última
-recibida menos 8 horas (`INCREMENTAL_LOOKBACK_MS` en
-`infra/lambda/ingestion/index.ts`). Una mención que Brandwatch indexa días
-después, con su fecha de publicación original, queda detrás de ese punto y ECO
-no vuelve a pedirla. No es una prueba cerrada: algunas menciones añadidas
-tarde sí están en ECO, porque entraron por otra búsqueda o por una recarga.
+La ingesta mira hacia atrás de dos formas: cada corrida pide desde la última
+mención recibida menos 8 horas (`INCREMENTAL_LOOKBACK_MS` en
+`infra/lambda/ingestion/index.ts`) y un refresco diario a las 07:00 UTC vuelve
+a pedir las últimas 48 horas. Una mención que Brandwatch indexa más tarde que
+eso, con su fecha de publicación original, no se volvía a pedir. Los números
+cuadran con esa explicación: ninguna de las 131 era recuperable con la ventana
+de 48 horas, una de 14 días recuperaba 120 y una de 21 días las 131.
 
 Entre las noticias que faltan, 13 de 37 son de newsbreak.com (agregador de
 Estados Unidos) y 5 de teleonce.com.
@@ -59,9 +60,11 @@ tiempo. Pierde lo que Brandwatch incorpora con más de un día de retraso, que
 en noticias es el 1.8 % y en YouTube es la mayoría (YouTube pesa poco: 116 de
 4,181 menciones de Gobernadora).
 
-**Arreglo posible, no hecho:** un repaso diario que vuelva a pedir los últimos
-14 a 21 días por búsqueda. Cuesta una petición por búsqueda al día y los
-duplicados ya se descartan por `(agency_id, bw_resource_id)`.
+**Arreglo: repaso largo diario.** Un tercer barrido (`sweepLastDays: 21`, regla
+`LateArrivalSweep`, 08:00 UTC) vuelve a pedir los últimos 21 días sin X, en
+páginas de 2,000, y encola solo lo que ECO no tiene. Costo estimado: unas 9
+peticiones al día, espaciadas 30 segundos, con tope de 16 y cediendo si la
+cuenta llega a 24 de 30. Ver `infra/lambda/ingestion/sweep.ts`.
 
 ## Método para repetirlo cada mes
 

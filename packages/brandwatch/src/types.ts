@@ -30,4 +30,10 @@ export interface MentionsQuery {
   page?: number;
   orderBy?: 'date' | 'added';
   orderDirection?: 'asc' | 'desc';
+  /**
+   * Tipos de página que Brandwatch debe dejar fuera (`xpageType`). El repaso
+   * largo excluye X: llega sin texto ni fecha, ECO no lo guarda y ocupa la
+   * mayor parte de las páginas.
+   */
+  excludePageTypes?: string[];
 }

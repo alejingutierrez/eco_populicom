@@ -62,8 +62,10 @@ type FetchStep = { status: number; headers?: Record<string, string>; mentions?: 
 
 let cursorWrites: unknown[][];
 let touchWrites: unknown[][];
-let fetchCalls: Array<{ queryId: string; at: number }>;
+let fetchCalls: Array<{ queryId: string; at: number; url?: string }>;
 let logs: string[];
+/** Repaso largo: bw_resource_id que ECO «ya tiene», por agencia. */
+let knownIds: Record<string, string[]>;
 /** Líneas EMF que el handler escribió por stdout (una por corrida). */
 let metricLines: Array<Record<string, unknown>>;
 
@@ -80,6 +82,10 @@ function setupAgencies(
   opts: { servedAtFails?: boolean } = {},
 ) {
   mockPgQuery.mockImplementation(async (sql: string, params?: unknown[]) => {
+    if (/FROM mentions m JOIN agencies/.test(sql)) {
+      const known = new Set(knownIds[params![0] as string] ?? []);
+      return { rows: (params![1] as string[]).filter((id) => known.has(id)).map((id) => ({ bw_resource_id: id })) };
+    }
     if (/FROM agencies/.test(sql)) return { rows: agencies };
     if (/FROM ingestion_cursors WHERE query_id = ANY/.test(sql)) {
       if (opts.servedAtFails) throw new Error('connection reset');
@@ -118,7 +124,7 @@ function setupFetch(script: (queryId: string, n: number) => FetchStep) {
     const queryId = new URL(url).searchParams.get('queryId')!;
     const n = perQuery.get(queryId) ?? 0;
     perQuery.set(queryId, n + 1);
-    fetchCalls.push({ queryId, at: Date.now() });
+    fetchCalls.push({ queryId, at: Date.now(), url });
     const step = script(queryId, n);
     const mentions = step.mentions ?? [];
     const body =
@@ -156,6 +162,7 @@ beforeEach(() => {
   cursorWrites = [];
   touchWrites = [];
   fetchCalls = [];
+  knownIds = {};
   logs = [];
   metricLines = [];
   mockS3Send.mockReset().mockResolvedValue({});
@@ -754,5 +761,77 @@ describe('eco-ingestion: señal de salud (línea EMF)', () => {
     expect(metricLines[0]).toMatchObject({ QueriesSondeadas: 3 });
     // el backfill no lee cursores: sin antigüedad
     expect(metricLines[1]).not.toHaveProperty('MinutosSinSondeoMax');
+  });
+});
+
+describe('eco-ingestion: repaso largo de menciones tardías (DAT-07)', () => {
+  // El handler muta el evento (traduce sweepLastDays a una ventana): uno nuevo por prueba.
+  const sweep = () => ({ sweepLastDays: 21 });
+  const agencies: AgencyFixture[] = [{ slug: 'gobernadora', brandwatch_project_id: 1, brandwatch_query_ids: [11] }];
+  const sent = () =>
+    mockSqsSend.mock.calls.flatMap(
+      (c) => (c[0] as { input: { Entries: Array<{ MessageBody: string }> } }).input.Entries.map((e) => JSON.parse(e.MessageBody).resourceId),
+    );
+
+  test('pide 21 días sin X en páginas grandes y termina un día antes de ahora', async () => {
+    setupAgencies(agencies);
+    setupFetch(() => ({ status: 200 }));
+
+    const res = await run(sweep());
+
+    const params = new URL(fetchCalls[0].url!).searchParams;
+    expect(params.get('startDate')).toBe(new Date(NOW - 21 * 24 * 60 * MINUTE).toISOString());
+    expect(params.get('endDate')).toBe(new Date(NOW - 24 * 60 * MINUTE).toISOString());
+    expect(params.getAll('xpageType')).toEqual(['twitter']);
+    expect(params.get('pageSize')).toBe('2000');
+    expect(res.body).toContain('mode=sweep');
+  });
+
+  test('encola y guarda solo lo que ECO no tiene, y no toca los cursores', async () => {
+    setupAgencies(agencies, { 11: '2026-10-28T14:00:00.000Z' });
+    knownIds = { gobernadora: ['r0', 'r1', 'r3'] };
+    setupFetch(() => ({ status: 200, mentions: page(5, '2026-10-15T12:00:00.000+0000') }));
+
+    const res = await run(sweep());
+
+    expect(sent()).toEqual(['r2', 'r4']);
+    expect(mockS3Send).toHaveBeenCalledTimes(1);
+    const stored = (mockS3Send.mock.calls[0][0] as { input: { Key: string; Body: string } }).input;
+    expect(stored.Key).toContain('/sweep-page-0.json');
+    expect(JSON.parse(stored.Body).results.map((m: { resourceId: string }) => m.resourceId)).toEqual(['r2', 'r4']);
+    expect(res.body).toContain('REPASO 5 revisadas en 1 páginas, 2 recuperadas');
+    expect(cursorWrites).toEqual([]);
+    expect(touchWrites).toEqual([]);
+  });
+
+  test('si ECO ya tiene todo, no encola ni escribe nada', async () => {
+    setupAgencies(agencies);
+    knownIds = { gobernadora: ['r0', 'r1', 'r2'] };
+    setupFetch(() => ({ status: 200, mentions: page(3, '2026-10-15T12:00:00.000+0000') }));
+
+    const res = await run(sweep());
+
+    expect(mockSqsSend).not.toHaveBeenCalled();
+    expect(mockS3Send).not.toHaveBeenCalled();
+    expect(res.body).toContain('REPASO 3 revisadas en 1 páginas, 0 recuperadas');
+  });
+
+  test('lo que otra agencia ya tiene sigue faltando en esta', async () => {
+    setupAgencies(agencies);
+    knownIds = { ddecpr: ['r0', 'r1'] };
+    setupFetch(() => ({ status: 200, mentions: page(2, '2026-10-15T12:00:00.000+0000') }));
+
+    await run(sweep());
+
+    expect(sent()).toEqual(['r0', 'r1']);
+  });
+
+  test('espacia los requests 30 s como el refresh', async () => {
+    setupAgencies([{ slug: 'ddecpr', brandwatch_project_id: 1, brandwatch_query_ids: [11, 12, 13] }]);
+    setupFetch(() => ({ status: 200 }));
+
+    await run(sweep());
+
+    expect(fetchCalls.map((c) => c.at - NOW)).toEqual([0, 30_000, 60_000]);
   });
 });
