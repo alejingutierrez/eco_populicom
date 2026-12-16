@@ -15,6 +15,8 @@
  *   'retry'             — menciones cuyo fallo era transitorio (red, timeout, 429, 5xx)
  *                         y que no han agotado MAX_ATTEMPTS.
  *   'stats'             — no descarga nada: reporta cobertura por estado y por dominio.
+ *   'retitle'           — vuelve a bajar notas YA guardadas y corrige el título cuando
+ *                         Brandwatch entregó el de otra nota (`domain`, `sinceDays`).
  *
  * El schema se auto-repara en cada arranque (`ensureFullTextSchema`), el mismo
  * patrón idempotente que usa eco-weekly-report. No hace falta pasar por
@@ -22,7 +24,7 @@
  */
 import { SecretsManagerClient, GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 import { Pool } from 'pg';
-import { fetchArticleText, createDomainLimiter, bodyMatchesMention, type ArticleTextResult } from '@eco/shared';
+import { fetchArticleText, createDomainLimiter, bodyMatchesMention, titleFromPageIfWrong, type ArticleTextResult } from '@eco/shared';
 
 const sm = new SecretsManagerClient({});
 const DB_SECRET_ARN = process.env.DB_SECRET_ARN!;
@@ -75,7 +77,9 @@ const SKIP_URL_PATTERNS = [
 ];
 
 interface FetchEvent {
-  mode?: 'pending' | 'retry' | 'stats' | 'revalidate';
+  mode?: 'pending' | 'retry' | 'stats' | 'revalidate' | 'retitle';
+  /** Solo 'retitle': ventana hacia atrás en días (por defecto 30). */
+  sinceDays?: number;
   limit?: number;
   concurrency?: number;
   gapMs?: number;
@@ -111,7 +115,8 @@ async function ensureFullTextSchema(client: Pool): Promise<void> {
       ADD COLUMN IF NOT EXISTS full_text_status varchar(24),
       ADD COLUMN IF NOT EXISTS full_text_http_status smallint,
       ADD COLUMN IF NOT EXISTS full_text_fetched_at timestamptz,
-      ADD COLUMN IF NOT EXISTS full_text_attempts smallint NOT NULL DEFAULT 0
+      ADD COLUMN IF NOT EXISTS full_text_attempts smallint NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS bw_title text
   `);
   // Índice parcial para que el SELECT de pendientes no escanee las 123k filas.
   // CONCURRENTLY no se puede usar dentro de una transacción implícita del
@@ -277,6 +282,71 @@ async function revalidate(client: Pool, ev: FetchEvent) {
   return resultado;
 }
 
+/**
+ * Corrige títulos de notas YA guardadas: vuelve a bajar la página y, si el
+ * título de Brandwatch es el de otra nota, lo reemplaza por el titular real
+ * (ver `titleFromPageIfWrong`). El original queda en `bw_title`, que además
+ * marca la fila como ya corregida para que una segunda corrida no la repita.
+ *
+ * Trabaja sobre las filas que comparten URL: la misma nota puede estar en dos
+ * agencias y las dos traen el mismo título equivocado.
+ */
+async function retitle(client: Pool, ev: FetchEvent, deadline: number) {
+  const limit = Math.max(1, Math.min(2000, Number(ev.limit ?? 300)));
+  const sinceDays = Math.max(1, Math.min(3650, Math.trunc(Number(ev.sinceDays ?? 30))));
+  const params: unknown[] = [limit, sinceDays];
+  if (ev.domain) params.push(ev.domain);
+  const sel = await client.query(
+    `SELECT url, domain, (array_agg(id::text))[1:20] AS ids,
+            (array_agg(title))[1] AS title,
+            (array_agg(snippet ORDER BY length(snippet) DESC NULLS LAST))[1] AS snippet
+       FROM mentions
+      WHERE page_type = 'news' AND url IS NOT NULL AND url <> ''
+        AND title IS NOT NULL AND bw_title IS NULL
+        AND published_at > now() - $2::int * INTERVAL '1 day'
+        ${ev.domain ? 'AND domain = $3' : ''}
+      GROUP BY url, domain
+      ORDER BY max(published_at) DESC
+      LIMIT $1`,
+    params,
+  );
+  const rows = sel.rows as Array<{ url: string; domain: string | null; ids: string[]; title: string; snippet: string | null }>;
+  const limiter = createDomainLimiter(Number(ev.gapMs ?? 1500));
+  const cambios: Array<{ ids: string[]; url: string; antes: string; despues: string }> = [];
+  let revisadas = 0;
+  let sinPagina = 0;
+  let cortado = false;
+
+  await mapLimit(rows, Math.max(1, Math.min(20, Number(ev.concurrency ?? 8))), async (row) => {
+    if (Date.now() > deadline) { cortado = true; return; }
+    if (shouldSkipUrl(row.url)) return;
+    const res = await limiter(row.url, () => fetchArticleText(row.url, {
+      timeoutMs: Number(ev.timeoutMs ?? SWEEP_FETCH_TIMEOUT_MS),
+    }));
+    revisadas += 1;
+    if (!res.ok) { sinPagina += 1; return; }
+    const real = titleFromPageIfWrong({
+      storedTitle: row.title, pageTitle: res.title, body: res.text, snippet: row.snippet,
+    });
+    if (!real) return;
+    cambios.push({ ids: row.ids, url: row.url, antes: row.title, despues: real });
+    if (ev.dryRun) return;
+    await client.query(
+      `UPDATE mentions SET bw_title = title, title = $2
+        WHERE url = $1 AND page_type = 'news' AND bw_title IS NULL AND title = $3`,
+      [row.url, real, row.title],
+    );
+  });
+
+  const resultado = {
+    mode: 'retitle', dryRun: !!ev.dryRun, domain: ev.domain ?? null, sinceDays,
+    urls: rows.length, revisadas, sinPagina, corregidas: cambios.length,
+    cortadoPorTiempo: cortado, cambios,
+  };
+  console.log(JSON.stringify({ ...resultado, cambios: cambios.length }));
+  return resultado;
+}
+
 async function reportStats(client: Pool) {
   const byStatus = await client.query(
     `SELECT coalesce(full_text_status, '(sin intentar)') AS status, count(*)::int AS n
@@ -349,6 +419,7 @@ export const handler = async (event: FetchEvent = {}, context?: LambdaContext) =
     await ensureFullTextSchema(client);
     if (event.mode === 'stats') return await reportStats(client);
     if (event.mode === 'revalidate') return await revalidate(client, event);
+    if (event.mode === 'retitle') return await retitle(client, event, deadline);
 
     const rows = await selectRows(client, event);
     // La concurrencia es ENTRE dominios; el limitador serializa cada host. Con
@@ -363,6 +434,7 @@ export const handler = async (event: FetchEvent = {}, context?: LambdaContext) =
     let charsTotal = 0;
     let stoppedEarly = false;
     let done = 0;
+    let retitled = 0;
 
     // PARADA DURA. El guardia por-item (`Date.now() > deadline`) solo evita
     // EMPEZAR filas nuevas: si un worker se queda clavado —un reader que no
@@ -427,6 +499,17 @@ export const handler = async (event: FetchEvent = {}, context?: LambdaContext) =
          res.ok ? res.method : null, label, res.status || null],
       );
       if (text) stored += 1;
+
+      const real = res.ok ? titleFromPageIfWrong({
+        storedTitle: row.title, pageTitle: res.title, body: res.text, snippet: row.snippet,
+      }) : null;
+      if (real) {
+        retitled += 1;
+        await client.query(
+          `UPDATE mentions SET bw_title = COALESCE(bw_title, title), title = $2 WHERE id = $1`,
+          [row.id, real],
+        );
+      }
     });
 
     const cortePorRace = await Promise.race([
@@ -452,6 +535,7 @@ export const handler = async (event: FetchEvent = {}, context?: LambdaContext) =
       seleccionadas: rows.length,
       procesadas: done + skipped,
       guardadas: stored,
+      titulosCorregidos: retitled,
       saltadas: skipped,
       exito: rows.length ? `${Math.round((100 * stored) / rows.length)}%` : '—',
       charsPromedio: stored ? Math.round(charsTotal / stored) : 0,
