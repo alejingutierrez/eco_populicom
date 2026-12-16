@@ -328,7 +328,7 @@ test('título: si el snippet no pertenece al cuerpo, la página no es la menció
 });
 
 test('cleanPageTitle quita el sufijo del sitio y respeta el titular', () => {
-  assert.equal(cleanPageTitle('Casi 30,000 empleados se quedarán sin bono de Navidad - NotiCel - La verdad como es - Noticias de Puerto Rico'),
+  assert.equal(cleanPageTitle('Casi 30,000 empleados se quedarán sin bono de Navidad - NotiCel - La verdad como es - Noticias de Puerto Rico - NOTICEL'),
     'Casi 30,000 empleados se quedarán sin bono de Navidad');
   assert.equal(cleanPageTitle('Puerto Rico vence 99-76 a Panamá y sigue en carrera por el Mundial'),
     'Puerto Rico vence 99-76 a Panamá y sigue en carrera por el Mundial');

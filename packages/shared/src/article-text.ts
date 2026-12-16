@@ -590,7 +590,9 @@ const TITLE_FIX_SAME_MAX = 0.34;
 export function cleanPageTitle(raw: string | null | undefined): string | null {
   let t = decodeEntities(String(raw ?? '')).replace(/\s+/g, ' ').trim();
   if (!t) return null;
-  for (let i = 0; i < 3; i += 1) {
+  // Hasta 5 colas: NotiCel encadena cuatro («… - NotiCel - La verdad como es -
+  // Noticias de Puerto Rico - NOTICEL»).
+  for (let i = 0; i < 5; i += 1) {
     const m = t.match(/^(.*\S)\s+(?:[|–—]|-)\s+(\S.*)$/);
     if (!m) break;
     const [, resto, cola] = m;
