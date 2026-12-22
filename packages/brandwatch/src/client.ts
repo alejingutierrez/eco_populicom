@@ -70,6 +70,7 @@ export class BrandwatchClient {
         orderBy: query.orderBy ?? 'date',
         orderDirection: query.orderDirection ?? 'asc',
       });
+      for (const pageType of query.excludePageTypes ?? []) params.append('xpageType', pageType);
 
       const url = `${this.baseUrl}/projects/${this.projectId}/data/mentions?${params}`;
       const data = await this.request<MentionsResponse>(url);

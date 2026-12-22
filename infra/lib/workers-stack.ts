@@ -141,6 +141,18 @@ export class WorkersStack extends cdk.Stack {
       event: events.RuleTargetInput.fromObject({ refreshLastHours: 48 }),
     }));
 
+    // Repaso largo diario (DAT-07): Brandwatch añade menciones hasta semanas
+    // después de publicadas y el refresh de 48 h no las alcanza. Una hora
+    // después del refresh, vuelve a pedir 21 días sin X y encola solo lo que
+    // ECO no tiene. Ver infra/lambda/ingestion/sweep.ts.
+    const lateArrivalSweepRule = new events.Rule(this, 'LateArrivalSweep', {
+      schedule: events.Schedule.cron({ minute: '0', hour: '8' }),
+      description: 'Daily 21-day sweep (no X) for mentions Brandwatch indexed late',
+    });
+    lateArrivalSweepRule.addTarget(new targets.LambdaFunction(this.ingestionFunction, {
+      event: events.RuleTargetInput.fromObject({ sweepLastDays: 21 }),
+    }));
+
     // ---- eco-processor Lambda ----
     this.processorFunction = new NodejsFunction(this, 'ProcessorFunction', {
       functionName: 'eco-processor',
