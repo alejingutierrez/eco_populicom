@@ -1,6 +1,6 @@
 # DAT-07 · Comparación de ECO contra Brandwatch
 
-Corte: 15 de diciembre de 2026. Ventana: 10 de noviembre al 9 de diciembre de
+Corte: 15 de diciembre de 2026; arreglo y recarga, 22 de diciembre. Ventana: 10 de noviembre al 9 de diciembre de
 2026 (30 días, por fecha de publicación, hora de Puerto Rico).
 
 ## Resultado
@@ -65,6 +65,50 @@ en noticias es el 1.8 % y en YouTube es la mayoría (YouTube pesa poco: 116 de
 páginas de 2,000, y encola solo lo que ECO no tiene. Costo estimado: unas 9
 peticiones al día, espaciadas 30 segundos, con tope de 16 y cediendo si la
 cuenta llega a 24 de 30. Ver `infra/lambda/ingestion/sweep.ts`.
+
+## Después del arreglo (22-dic)
+
+Las cifras de arriba son la foto del 15-dic, antes del repaso. El 22-dic se
+desplegó el repaso largo y se hizo una recarga única de noviembre.
+
+**Primera corrida del repaso (21 días, del 1 al 21 de diciembre).** Usó 7
+peticiones a Brandwatch en 184 segundos, con la cuenta en 8 de 24.
+
+| Agencia | Revisadas | Recuperadas |
+|---|---|---|
+| Gobernadora | 3,089 | 102 |
+| DF | 734 | 30 |
+| DDEC (4 búsquedas) | 711 | 2 |
+
+De las 134, se comprobaron 126 en la base minutos después (68 de YouTube y 42
+noticias, entre otras); las otras 8 no se rastrearon.
+
+**Recarga única de noviembre (1 al 30, hora de Puerto Rico).** El repaso tiene
+tope de 31 días, así que noviembre se recargó aparte: se bajó de Brandwatch
+todo lo que no es X (6 peticiones), se descartó lo que ECO ya tenía y el resto
+se encoló en la cola de ingesta. Queda copia de lo encolado en el bucket de
+crudos (`recarga-noviembre.json` por búsqueda, con fecha 2026-12-22).
+
+| Agencia | Brandwatch sin X | Faltaban | Entraron |
+|---|---|---|---|
+| Gobernadora | 3,991 | 152 | 152 |
+| DF | 2,578 | 310 | 276 |
+| DDEC (4 búsquedas) | 2,026 | 9 | 9 |
+
+De las 152 de Gobernadora, 100 eran de YouTube y 26 noticias. De las 310 de
+DF, 157 eran de YouTube y 118 de Facebook.
+
+Las 34 de DF que no entraron (26 de Facebook) las consumió el procesador sin
+error y no quedaron en la cola de fallidos. La hipótesis es que las descartó
+por duplicadas contra los exportes importados de DF; no está confirmada.
+
+No se volvió a calcular el porcentaje de coincidencia de la ventana del
+10-nov al 9-dic después de la recarga: la próxima comparación mensual lo dirá.
+
+**Pendiente de infraestructura.** La regla diaria se creó a mano
+(`eco-ingestion-late-arrival-sweep-manual`, 08:00 UTC). Hay que borrarla
+cuando un deploy de EcoWorkers cree `LateArrivalSweep`, para que el repaso no
+corra dos veces.
 
 ## Método para repetirlo cada mes
 
